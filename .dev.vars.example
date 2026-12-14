@@ -1,0 +1,10 @@
+# Set a random value once and enter it on the first-run setup page.
+SETUP_SECRET=
+# Set a separate random value to sign UI session cookies.
+SESSION_SECRET=
+# Set a Discord webhook URL to receive deploy notifications.
+DISCORD_WEBHOOK_URL=
+# Set a signing key if you use generic deploy webhooks.
+OUTBOUND_WEBHOOK_SECRET=
+# Put each upstream credential in its own Worker secret.
+# UPSTREAM_EXAMPLE=Basic <base64-encoded username:password>

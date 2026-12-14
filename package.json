@@ -1,0 +1,35 @@
+{
+  "name": "jarshelf",
+  "version": "0.1.0",
+  "description": "A Maven repository manager for Cloudflare Workers",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": "github:arcadelabs/jarshelf",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "db:local": "wrangler d1 migrations apply DB --local",
+    "deploy": "node scripts/deploy.mjs",
+    "typecheck": "wrangler types --strict-vars=false && tsc --noEmit",
+    "test": "vitest run"
+  },
+  "cloudflare": {
+    "bindings": {
+      "SETUP_SECRET": {
+        "description": "Generate a one-time setup secret with `openssl rand -hex 32`."
+      },
+      "SESSION_SECRET": {
+        "description": "Generate a separate session signing key with `openssl rand -hex 32`."
+      }
+    }
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "vitest": "4.1.12",
+    "wrangler": "4.173.1"
+  }
+}
