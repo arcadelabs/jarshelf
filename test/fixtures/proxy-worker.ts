@@ -3,11 +3,12 @@ export { ArtifactCoordinator, Counters } from "../../src/worker";
 
 const counts = new Map<string, number>();
 const original = globalThis.fetch;
-const bytes = new TextEncoder().encode("proxy test data");
+const encoder = new TextEncoder();
 
 globalThis.fetch = (async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
   if (url.hostname !== "fixture.example.com") return original(input, init);
+  const bytes = encoder.encode(url.pathname.startsWith("/changed/") ? "proxy next data" : "proxy test data");
   counts.set(url.pathname, (counts.get(url.pathname) ?? 0) + 1);
 
   if (url.pathname.includes("/blocked/")) {
@@ -27,6 +28,10 @@ globalThis.fetch = (async (input, init) => {
 
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    if (new URL(request.url).pathname === "/fixture-switch") {
+      return env.DB.prepare("UPDATE repos SET upstream_url = 'https://fixture.example.com/changed' WHERE name = 'central'")
+        .run().then(() => new Response(null, { status: 204 }));
+    }
     if (request.url.includes("/fixture-cached?")) {
       const key = new URL(request.url).searchParams.get("key");
       return env.STORAGE.head(key!).then((object) => Response.json({ cached: object !== null }));

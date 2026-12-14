@@ -54,3 +54,11 @@ test("proxy cache evicts older entries when its share fills", async () => {
   const state = await get("/fixture-cached?key=central/dev/fixture/sample/1.0/sample-1.0.jar");
   expect(await state.json()).toEqual({ cached: false });
 });
+
+
+test("changing a proxy upstream expires its old files and misses", async () => {
+  const path = "/central/dev/fixture/switch/1.0/switch-1.0.jar";
+  expect(await (await get(path)).text()).toBe("proxy test data");
+  expect((await get("/fixture-switch")).status).toBe(204);
+  expect(await (await get(path)).text()).toBe("proxy next data");
+});
