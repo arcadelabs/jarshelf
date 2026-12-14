@@ -8,6 +8,9 @@ const artifact = "dev/jarshelf/widget";
 beforeAll(async () => {
   worker = await localWorker({
     entrypoint: "test/fixtures/maintenance-worker.ts",
+    seed: `WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < 60)
+      INSERT INTO versions SELECT 'releases', 'dev/jarshelf/many', '1.' || n, n FROM numbers;
+      INSERT INTO files VALUES ('releases/dev/jarshelf/many/1.1/many-1.1.jar', 'releases', 'dev/jarshelf/many', '1.1', 1, 1, NULL);`,
     variables: {
       DISCORD_WEBHOOK_URL: "https://discord.com/api/webhooks/123/fixture",
       OUTBOUND_WEBHOOK_URL: "https://webhook.example.com/deploy",
@@ -78,4 +81,11 @@ test("the hourly run repairs metadata after a committed upload", async () => {
 
   expect(await (await get("/fixture-hourly")).json()).toEqual({ remaining: 0 });
   expect(await (await get(base + "maven-metadata.xml")).text()).toContain("<release>1.0</release>");
+});
+
+test("latest details checks 60 versions in one query after repo lookup", async () => {
+  const response = await get("/api/maven/latest/details/releases/dev/jarshelf/many");
+  expect(response.status).toBe(200);
+  expect(response.headers.get("x-fixture-queries")).toBe("2");
+  expect(await response.json()).toEqual({ type: "FILE", name: "many-1.1.jar" });
 });

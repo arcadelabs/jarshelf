@@ -31,12 +31,21 @@ export async function latest(request: Request, env: Env, url: URL) {
     return new Response("Invalid version filter", { status: 400 });
   }
 
-  const { results } = await env.DB.prepare("SELECT version FROM versions WHERE repo = ? AND artifact_path = ?")
-    .bind(repo.name, artifact).all<{ version: string }>();
-  const versions = sortVersions(results).reverse().filter(({ version }) =>
+  const needsFile = variant !== "badge" && (variant !== "version" || extension !== null || !!classifier);
+  const { results } = await env.DB.prepare(`SELECT v.version, f.key FROM versions v
+    LEFT JOIN files f ON ? = 1 AND f.repo = v.repo AND f.artifact_path = v.artifact_path AND f.version = v.version
+    WHERE v.repo = ? AND v.artifact_path = ? ORDER BY f.uploaded_at DESC, f.key DESC`)
+    .bind(Number(needsFile), repo.name, artifact).all<{ version: string; key: string | null }>();
+  const files = new Map<string, string[]>();
+  for (const { version, key } of results) {
+    if (!files.has(version)) files.set(version, []);
+    if (key !== null) files.get(version)!.push(key);
+  }
+  const versions = sortVersions(Array.from(files.keys(), (version) => ({ version }))).reverse().filter(({ version }) =>
     version.startsWith(filter) && (type !== "snapshot" || version.endsWith("-SNAPSHOT")) &&
     (type !== "release" || !version.endsWith("-SNAPSHOT")),
   );
+  const end = (classifier ? "-" + classifier : "") + (extension === "" ? "" : "." + (extension ?? "jar"));
   for (const { version } of versions) {
     const snapshot = version.endsWith("-SNAPSHOT");
     if (variant === "badge") {
@@ -50,11 +59,7 @@ export async function latest(request: Request, env: Env, url: URL) {
       return type === "raw" ? new Response(version) : Response.json({ version, snapshot });
     }
 
-    const { results: files } = await env.DB.prepare(`SELECT key, uploaded_at FROM files
-      WHERE repo = ? AND artifact_path = ? AND version = ? ORDER BY uploaded_at DESC, key DESC`)
-      .bind(repo.name, artifact, version).all<{ key: string; uploaded_at: number }>();
-    const end = (classifier ? "-" + classifier : "") + (extension === "" ? "" : "." + (extension ?? "jar"));
-    const file = files.find(({ key }) => {
+    const file = files.get(version)!.find((key) => {
       const path = key.split("/").slice(1);
       if (!coordinates(path) || !key.endsWith(end)) return false;
       const name = path.at(-1)!;
@@ -65,8 +70,8 @@ export async function latest(request: Request, env: Env, url: URL) {
     });
     if (!file) continue;
     if (variant === "version") return type === "raw" ? new Response(version) : Response.json({ version, snapshot });
-    if (variant === "details") return Response.json({ type: "FILE", name: file.key.split("/").at(-1) });
-    return Response.redirect(url.origin + "/" + file.key.split("/").map(encodeURIComponent).join("/"), 302);
+    if (variant === "details") return Response.json({ type: "FILE", name: file.split("/").at(-1) });
+    return Response.redirect(url.origin + "/" + file.split("/").map(encodeURIComponent).join("/"), 302);
   }
   return new Response("Artifact not found", { status: 404 });
 }

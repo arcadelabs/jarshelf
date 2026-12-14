@@ -45,6 +45,13 @@ globalThis.fetch = (async (input, init) => {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const url = new URL(request.url);
+    if (url.pathname.endsWith("/releases/dev/jarshelf/many")) {
+      let queries = 0;
+      const DB = { prepare(sql: string) { queries++; return env.DB.prepare(sql); } } as D1Database;
+      const response = await worker.fetch(request, { ...env, DB }, ctx);
+      response.headers.set("X-Fixture-Queries", String(queries));
+      return response;
+    }
     if (url.pathname === "/fixture-hourly") {
       await hourly(env, Date.now());
       const remaining = await env.DB.prepare("SELECT COUNT(*) AS count FROM metadata_rebuilds").first("count");
