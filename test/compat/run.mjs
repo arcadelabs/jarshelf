@@ -42,8 +42,9 @@ function repoFor(version) {
   return version.endsWith("-SNAPSHOT") ? "snapshots" : "releases";
 }
 
-const worker = await localWorker();
+let worker;
 try {
+  worker = await localWorker();
   const setup = await fetch(worker.url + "/setup", {
     method: "POST", body: new URLSearchParams({ secret: "local-tests-fake-setup-secret" }),
   });
@@ -75,15 +76,18 @@ try {
     }
   }
 
-  if (mode === "all" || mode === "clients") {
+  if (["all", "clients", "maven", "gradle8", "gradle9"].includes(mode)) {
     const jdk = executable("javac", "-version", /javac \d+/);
     const maven = process.env.MAVEN_BIN ?? "mvn";
     const gradles = [8, 9].map((major) => [major, process.env[`GRADLE_${major}_BIN`] ?? "gradle"]);
     if (!jdk) console.log("SKIP Maven and Gradle (local JDK required)");
-    if (jdk && !executable(maven, "-v", /Maven 3\.9\./)) console.log("SKIP Maven (3.9.x required)");
-    else if (jdk) await mavenCompat(maven, worker.url, credentials);
+    if (jdk && ["all", "clients", "maven"].includes(mode)) {
+      if (!executable(maven, "-v", /Maven 3\.9\./)) console.log("SKIP Maven (3.9.x required)");
+      else await mavenCompat(maven, worker.url, credentials);
+    }
     for (const [major, binary] of gradles) {
       if (!jdk) break;
+      if (mode.startsWith("gradle") && mode !== "gradle" + major) continue;
       if (!executable(binary, "--version", new RegExp(`Gradle ${major}\\.`))) {
         console.log(`SKIP Gradle ${major} (set GRADLE_${major}_BIN)`);
         continue;
@@ -92,7 +96,7 @@ try {
     }
   }
 } finally {
-  await worker.close();
+  await worker?.close();
   await rm(work, { recursive: true, force: true });
 }
 

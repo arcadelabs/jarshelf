@@ -18,14 +18,15 @@ try {
 const parent = resolve(".wrangler");
 await mkdir(parent, { recursive: true });
 const project = await mkdtemp(resolve(parent, "paper-"));
-const worker = await localWorker({
-  seed: `UPDATE group_members SET position = position + 1 WHERE repo = 'public' AND member = 'central';
-    INSERT INTO repos (name, kind, policy, public, upstream_url, allow_groups)
-    VALUES ('paper', 'proxy', 'mixed', 1, 'https://repo.papermc.io/repository/maven-public',
-      '["io.papermc","net.md-5","com.mojang"]');
-    INSERT INTO group_members VALUES ('public', 'paper', 2);`,
-});
+let worker;
 try {
+  worker = await localWorker({
+    seed: `UPDATE group_members SET position = position + 1 WHERE repo = 'public' AND member = 'central';
+      INSERT INTO repos (name, kind, policy, public, upstream_url, allow_groups)
+      VALUES ('paper', 'proxy', 'mixed', 1, 'https://repo.papermc.io/repository/maven-public',
+        '["io.papermc","net.md-5","com.mojang"]');
+      INSERT INTO group_members VALUES ('public', 'paper', 2);`,
+  });
   await mkdir(resolve(project, "src/main/java/dev/jarshelf"), { recursive: true });
   await mkdir(resolve(project, "src/main/resources"), { recursive: true });
   await writeFile(resolve(project, "src/main/java/dev/jarshelf/Fixture.java"), `package dev.jarshelf;
@@ -51,10 +52,10 @@ dependencies { compileOnly 'io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT' }
   });
   console.log(stdout.trim());
 } catch (error) {
-  console.error(error.stdout?.slice(-3000) ?? "");
-  console.error(error.stderr?.slice(-6500) ?? error);
+  console.error(error.stdout?.toString().slice(-3000) ?? "");
+  console.error(error.stderr?.toString().slice(-6500) ?? error);
   process.exitCode = 1;
 } finally {
-  await worker.close();
+  await worker?.close();
   await rm(project, { recursive: true, force: true });
 }

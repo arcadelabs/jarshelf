@@ -1,10 +1,12 @@
 {
   "name": "jarshelf",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A Maven repository manager for Cloudflare Workers",
   "license": "Apache-2.0",
   "type": "module",
   "repository": "github:arcadelabs/jarshelf",
+  "homepage": "https://github.com/arcadelabs/jarshelf",
+  "bugs": "https://github.com/arcadelabs/jarshelf/issues",
   "engines": {
     "node": ">=22"
   },
@@ -14,6 +16,8 @@
     "deploy": "node scripts/deploy.mjs",
     "typecheck": "wrangler types --strict-vars=false && tsc --noEmit && tsc -p tsconfig.ui.json",
     "test": "vitest run --maxWorkers=3",
+    "compat": "node test/compat/verify.mjs",
+    "verify:ui": "node test/ui/run.mjs",
     "test:compat": "node test/compat/run.mjs",
     "test:compat:paper": "node test/compat/paper.mjs",
     "build": "node scripts/build.mjs",

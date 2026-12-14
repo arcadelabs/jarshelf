@@ -18,6 +18,7 @@ export async function localWorker({ entrypoint, seed, environment, variables } =
     TMP: state,
     TEMP: state,
     WRANGLER_LOG_PATH: resolve(state, "wrangler.log"),
+    WRANGLER_REGISTRY_PATH: resolve(state, "registry"),
     WRANGLER_SEND_METRICS: "false",
     SETUP_SECRET: "local-tests-fake-setup-secret",
     SESSION_SECRET: "local-tests-fake-session-secret",
