@@ -1,0 +1,123 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { localWorker } from "../scripts/local-worker.mjs";
+
+let worker;
+let authorization;
+const file = "/releases/dev/example/widget/1.0/widget-1.0.jar";
+
+function request(path, method = "GET", body, headers = {}) {
+  return fetch(worker.url + path, {
+    method,
+    body,
+    headers: { ...(authorization && method !== "GET" && { Authorization: authorization }), ...headers },
+  });
+}
+
+beforeAll(async () => {
+  worker = await localWorker();
+  const create = () => request("/setup", "POST", new URLSearchParams({ secret: "local-tests-fake-setup-secret" }));
+  const responses = await Promise.all([create(), create()]);
+  expect(responses.map((response) => response.status).sort()).toEqual([201, 404]);
+  const created = responses.find((response) => response.status === 201);
+  const login = (await created.text()).match(/<pre>(admin:[\w-]{43})<\/pre>/)[1];
+  authorization = "Basic " + Buffer.from(login).toString("base64");
+}, 35_000);
+
+afterAll(async () => { await worker?.close(); });
+
+test("private reads and anonymous writes send the Maven challenge", async () => {
+  for (const response of [
+    await request(file.replace("/releases/", "/private/")),
+    await request(file, "PUT", "data", { Authorization: "" }),
+  ]) {
+    expect(response.status).toBe(401);
+    expect(response.headers.get("www-authenticate")).toBe('Basic realm="jarshelf"');
+  }
+  expect((await request("/setup")).status).toBe(404);
+});
+
+test("serves hosted Maven files, ranges, checksums, listings and metadata", async () => {
+  const payload = "fixture";
+  const upload = await request(file, "PUT", payload);
+  expect(upload.status).toBe(201);
+  const duplicate = await request(file, "PUT", "different bytes");
+  expect(duplicate.status).toBe(409);
+
+  const original = await request(file);
+  expect(original.status).toBe(200);
+  expect(original.headers.get("content-disposition")).toBe("attachment");
+  expect(await original.text()).toBe(payload);
+
+  const head = await request(file, "HEAD");
+  expect(head.headers.get("content-length")).toBe("7");
+  expect(await head.text()).toBe("");
+  const fresh = await request(file, "GET", undefined, { "If-None-Match": original.headers.get("etag") });
+  expect(fresh.status).toBe(304);
+  const range = await request(file, "GET", undefined, { Range: "bytes=1-3" });
+  expect(range.status).toBe(206);
+  expect(range.headers.get("content-range")).toBe("bytes 1-3/7");
+  expect(await range.text()).toBe("ixt");
+
+  const md5 = createHash("md5").update(payload).digest("hex");
+  expect(await (await request(file + ".md5")).text()).toBe(md5);
+  expect((await request(file + ".md5", "PUT", md5)).status).toBe(201);
+  expect(await (await request(file + ".md5")).text()).toBe(md5);
+
+  const folder = file.slice(0, file.lastIndexOf("/") + 1);
+  const index = await request(folder + "?format=json");
+  expect((await index.json()).files.map(({ name }) => name)).toEqual(["widget-1.0.jar", "widget-1.0.jar.md5"]);
+
+  const metadata = "/releases/dev/example/widget/maven-metadata.xml";
+  expect(await (await request(metadata)).text()).toContain("<release>1.0</release>");
+  expect((await request(metadata, "PUT", "<metadata/>")).status).toBe(201);
+  expect(await (await request(metadata)).text()).toContain("<release>1.0</release>");
+});
+
+test("rejects a checksum mismatch and clears the file and metadata entry", async () => {
+  const key = "/releases/dev/example/checksum/1.0/checksum-1.0.jar";
+  expect((await request(key, "PUT", "known fixture")).status).toBe(201);
+  expect((await request(key + ".md5", "PUT", "0".repeat(32))).status).toBe(400);
+  expect((await request(key)).status).toBe(404);
+  expect((await request(key + ".md5")).status).toBe(404);
+  expect((await request("/releases/dev/example/checksum/maven-metadata.xml")).status).toBe(404);
+}, 8000);
+
+test("replaces snapshot metadata and its checksums on a second upload", async () => {
+  const snapshot = "/snapshots/dev/example/widget/2.0-SNAPSHOT/";
+  const artifact = snapshot + "widget-2.0-20261214.103000-1.jar";
+  expect((await request(artifact, "PUT", "jar")).status).toBe(201);
+  const key = snapshot + "maven-metadata.xml";
+  for (const build of [1, 2]) {
+    const content = `<metadata><buildNumber>${build}</buildNumber></metadata>`;
+    expect((await request(key, "PUT", content)).status).toBe(201);
+    const md5 = createHash("md5").update(content).digest("hex");
+    expect((await request(key + ".md5", "PUT", md5)).status).toBe(201);
+    expect(await (await request(key)).text()).toBe(content);
+  }
+});
+
+test("invalid paths fail before repository lookup", async () => {
+  const badPaths = [
+    "/releases//sample", "/releases/%00/sample", "/releases/%25/sample",
+    "/releases/%C3%A9/sample", "/releases/" + "a".repeat(256),
+  ];
+  for (const path of badPaths) expect((await request(path)).status, path).toBe(400);
+  expect((await request("/releases/dev/example/", "PUT", "fixture")).status).toBe(400);
+});
+
+test("counts authentication failures and blocks repeated attempts", async () => {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const denied = await request(file, "GET", undefined, {
+      Authorization: "Bearer fake:invalid",
+      "CF-Connecting-IP": "192.0.2.7",
+    });
+    expect([401, 429]).toContain(denied.status);
+    if (denied.status === 429) {
+      expect(Number(denied.headers.get("retry-after"))).toBeGreaterThan(0);
+      return;
+    }
+  }
+  // A prior auth test can account for one failure on the same Miniflare IP.
+  throw new Error("Expected the authentication failure budget to be exhausted");
+});

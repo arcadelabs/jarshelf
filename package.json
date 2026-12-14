@@ -14,7 +14,8 @@
     "db:local": "wrangler d1 migrations apply DB --local",
     "deploy": "node scripts/deploy.mjs",
     "typecheck": "wrangler types --strict-vars=false && tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:compat": "node test/compat/run.mjs"
   },
   "cloudflare": {
     "bindings": {

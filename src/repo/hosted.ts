@@ -1,0 +1,240 @@
+import { DurableObject } from "cloudflare:workers";
+import { audit } from "../audit";
+import { hex } from "../auth/token";
+import { checksumTextLimit, metadataWriteInterval, storageLimit, uploadLimit } from "../config";
+import { artifactMetadata } from "../maven/metadata";
+import { checksumSuffix, coordinates } from "../maven/path";
+import { contentType } from "./download";
+
+const checksumBytes: Record<string, number> = { md5: 16, sha1: 20, sha256: 32, sha512: 64 };
+
+export function uploadSize(request: Request) {
+  const value = request.headers.get("Content-Length");
+  if (value === null) return new Response("Content-Length required", { status: 411 });
+  if (!/^\d+$/.test(value)) return new Response("Invalid Content-Length", { status: 400 });
+  const length = Number(value);
+  if (length > uploadLimit) return new Response("Uploads are limited to 100 MB", { status: 413 });
+  return length;
+}
+
+function objectOptions(key: string, actor: string, immutable: boolean): R2PutOptions {
+  const type = contentType(key);
+  return {
+    onlyIf: immutable ? { etagDoesNotMatch: "*" } : undefined,
+    httpMetadata: {
+      contentType: type,
+      contentDisposition: type === "application/octet-stream" ? "attachment" : undefined,
+    },
+    customMetadata: { uploader: actor },
+  };
+}
+
+function md5Value(text: string) {
+  return text.trim().split(/\s+/)[0].toLowerCase();
+}
+
+function objectMD5(object: R2Object) {
+  return object.checksums.md5 ? hex(object.checksums.md5) : object.etag.toLowerCase();
+}
+
+export class ArtifactCoordinator extends DurableObject<Env> {
+  private pending = Promise.resolve<unknown>(undefined);
+
+  fetch(request: Request) {
+    return this.serialize(() => this.mutate(request));
+  }
+
+  rebuild(repo: string, artifact: string) {
+    return this.serialize(() => this.writeMetadata(repo, artifact));
+  }
+
+  private serialize<T>(work: () => Promise<T>) {
+    const operation = this.pending.then(work);
+    this.pending = operation.catch(() => undefined);
+    return operation;
+  }
+
+  private async cap() {
+    const cap = await this.env.DB.prepare("SELECT value FROM settings WHERE name = 'storage_limit'")
+      .first<string>("value");
+    return cap === null ? storageLimit : Number(cap);
+  }
+
+  private quota() {
+    return this.env.COUNTERS.getByName("quota");
+  }
+
+  private async storedWrite(
+    key: string, body: string | ReadableStream | null, size: number, actor: string, immutable: boolean,
+  ) {
+    const old = await this.env.STORAGE.head(key);
+    if (immutable && old) return null;
+    const delta = size - (old?.size ?? 0);
+    const reserved = Math.max(0, delta);
+    const quota = this.quota();
+    if (!await quota.reserve(reserved, await this.cap())) return undefined;
+    let object: R2Object | null;
+    try {
+      object = await this.env.STORAGE.put(key, body, objectOptions(key, actor, immutable));
+    } catch (error) {
+      await quota.adjust(-reserved);
+      throw error;
+    }
+    const adjustment = object ? object.size - (old?.size ?? 0) - reserved : -reserved;
+    if (adjustment !== 0) await quota.adjust(adjustment);
+    return object && { object, old };
+  }
+
+  private async mutate(request: Request) {
+    const key = new URL(request.url).pathname.slice(1);
+    const [repo, ...item] = key.split("/");
+    const coords = coordinates(item);
+    const actor = request.headers.get("X-Jarshelf-Actor");
+    if (!actor) return new Response("Authentication required", { status: 401 });
+    const name = item.at(-1)!;
+    const checksum = checksumSuffix.exec(name)?.[1];
+    const plainKey = checksum ? key.slice(0, -(checksum.length + 1)) : key;
+    const metadata = name.replace(checksumSuffix, "") === "maven-metadata.xml";
+
+    if (request.method === "DELETE") {
+      const found = await this.remove(key, repo, actor, coords, "delete");
+      return new Response(null, { status: found ? 204 : 404 });
+    }
+
+    const length = uploadSize(request);
+    if (length instanceof Response) return length;
+    if (metadata && !coords) {
+      const path = item.slice(0, -1).join("/");
+      const indexed = await this.env.DB.prepare(
+        "SELECT 1 FROM versions WHERE repo = ? AND artifact_path = ? LIMIT 1",
+      ).bind(repo, path).first();
+      if (indexed) {
+        await audit(this.env, "metadata.accepted", actor, key).run();
+        return new Response(null, { status: 201 });
+      }
+    }
+
+    const immutable = !metadata && coords?.snapshot === false;
+    let body: string | ReadableStream | null = request.body;
+    if (checksum) {
+      if (length > checksumTextLimit) return new Response("Checksum file is too large", { status: 413 });
+      body = await request.text();
+      if (!new RegExp(`^[a-f0-9]{${checksumBytes[checksum] * 2}}$`).test(md5Value(body))) {
+        return new Response("Invalid checksum", { status: 400 });
+      }
+    }
+
+    const result = await this.storedWrite(key, body, length, actor, immutable);
+    if (result === null) return new Response("Release file already exists", { status: 409 });
+    if (!result) {
+      await audit(this.env, "quota.exceeded", actor, key).run();
+      return new Response("Repository storage limit reached", { status: 507 });
+    }
+
+    const { object, old } = result;
+    if (!checksum && old && old.etag !== object.etag) {
+      await this.clearSidecars(key);
+    }
+
+    if (checksum === "md5") {
+      const source = await this.env.STORAGE.head(plainKey);
+      if (source && objectMD5(source) !== md5Value(body as string)) {
+        await this.remove(plainKey, repo, actor, coords, "checksum.mismatch");
+        return new Response("MD5 doesn't match the uploaded file", { status: 400 });
+      }
+    } else if (!checksum) {
+      const sidecar = await this.env.STORAGE.get(key + ".md5");
+      if (sidecar && sidecar.size <= checksumTextLimit && objectMD5(object) !== md5Value(await sidecar.text())) {
+        await this.remove(key, repo, actor, coords, "checksum.mismatch");
+        return new Response("MD5 doesn't match the uploaded file", { status: 400 });
+      }
+    }
+
+    const statements = [
+      this.env.DB.prepare(`INSERT INTO files (key, repo, artifact_path, version, size, uploaded_at, uploader)
+        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET size = excluded.size,
+        uploaded_at = excluded.uploaded_at, uploader = excluded.uploader`)
+        .bind(key, repo, coords?.artifactPath ?? null, coords?.version ?? null, object.size, Date.now(), actor),
+      audit(this.env, "deploy", actor, key),
+    ];
+    if (coords && !checksum && !metadata) {
+      statements.push(this.env.DB.prepare("INSERT OR IGNORE INTO versions VALUES (?, ?, ?, ?)")
+        .bind(repo, coords.artifactPath, coords.version, Date.now()));
+    }
+    const results = await this.env.DB.batch(statements);
+    if (coords && results[2]?.meta.changes) await this.writeMetadata(repo, coords.artifactPath);
+    return new Response(null, { status: 201 });
+  }
+
+  private async remove(
+    key: string, repo: string, actor: string, coords: ReturnType<typeof coordinates>, action: string,
+  ) {
+    const keys = [key];
+    if (!checksumSuffix.test(key)) {
+      keys.push(...Object.keys(checksumBytes).map((name) => key + "." + name));
+    }
+    const objects = await Promise.all(keys.map((key) => this.env.STORAGE.head(key)));
+    if (objects.every((object) => !object) && action === "delete") return false;
+    await this.env.STORAGE.delete(keys);
+    const freed = objects.reduce((sum, entry) => sum + (entry?.size ?? 0), 0);
+    if (freed) await this.quota().adjust(-freed);
+
+    const statements = [
+      ...keys.map((key) => this.env.DB.prepare("DELETE FROM files WHERE key = ?").bind(key)),
+      audit(this.env, action, actor, key),
+    ];
+    if (coords && !coords.metadata) {
+      statements.push(this.env.DB.prepare(`DELETE FROM versions
+        WHERE repo = ? AND artifact_path = ? AND version = ?
+        AND NOT EXISTS (SELECT 1 FROM files WHERE repo = ? AND artifact_path = ? AND version = ?
+          AND key NOT GLOB '*.md5' AND key NOT GLOB '*.sha1' AND key NOT GLOB '*.sha256'
+          AND key NOT GLOB '*.sha512' AND key NOT GLOB '*/maven-metadata.xml')`)
+        .bind(repo, coords.artifactPath, coords.version, repo, coords.artifactPath, coords.version));
+    }
+    const results = await this.env.DB.batch(statements);
+    if (coords && !coords.metadata && results.at(-1)?.meta.changes) {
+      await this.writeMetadata(repo, coords.artifactPath);
+    }
+    return true;
+  }
+
+  private async clearSidecars(key: string) {
+    const keys = Object.keys(checksumBytes).map((name) => key + "." + name);
+    const sidecars = await Promise.all(keys.map((name) => this.env.STORAGE.head(name)));
+    const present = sidecars.filter((object) => object !== null);
+    if (!present.length) return;
+    await this.env.STORAGE.delete(present.map((object) => object.key));
+    const freed = present.reduce((sum, entry) => sum + entry.size, 0);
+    if (freed) await this.quota().adjust(-freed);
+    await this.env.DB.batch(present.map(({ key }) =>
+      this.env.DB.prepare("DELETE FROM files WHERE key = ?").bind(key),
+    ));
+  }
+
+  private async writeMetadata(repo: string, path: string) {
+    const key = `${repo}/${path}/maven-metadata.xml`;
+    const xml = await artifactMetadata(this.env, repo, path);
+    const old = await this.env.STORAGE.head(key);
+    const previousWrite = await this.ctx.storage.get<number>("metadataWrittenAt") ?? 0;
+    const delay = previousWrite + metadataWriteInterval - Date.now();
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+
+    if (old?.customMetadata?.uploader !== "jarshelf") await this.clearSidecars(key);
+    if (xml === undefined) {
+      if (!old) return;
+      await this.env.STORAGE.delete(key);
+      await this.quota().adjust(-old.size);
+    } else {
+      const result = await this.storedWrite(key, xml, new TextEncoder().encode(xml).length, "jarshelf", false);
+      if (!result) {
+        await audit(this.env, "quota.exceeded", "jarshelf", key).run();
+        throw new Error("Storage quota rejected metadata rebuild");
+      }
+    }
+    await this.ctx.storage.put("metadataWrittenAt", Date.now());
+    await this.env.DB.batch([
+      this.env.DB.prepare("DELETE FROM files WHERE key = ?").bind(key),
+      audit(this.env, "metadata.rebuilt", "jarshelf", key),
+    ]);
+  }
+}

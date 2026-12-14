@@ -34,7 +34,7 @@ export async function localWorker() {
       wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", state,
     ], { env: localEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 });
     child = spawn(process.execPath, [
-      wrangler, "dev", "--local", "--port", "0", "--ip", "127.0.0.1", "--persist-to", state,
+      wrangler, "dev", "--local", "--port", "0", "--ip", "127.0.0.1", "--inspector-port", "0", "--persist-to", state,
     ], { env: localEnv, stdio: ["ignore", "pipe", "pipe"] });
     const url = await new Promise((ready, fail) => {
       let output = "";
