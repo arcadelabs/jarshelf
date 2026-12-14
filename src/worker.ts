@@ -2,8 +2,9 @@ import { setup } from "./api/setup";
 import { authenticate, permits } from "./auth/token";
 import { project } from "./config";
 import { checksumSuffix, coordinates, repoPath } from "./maven/path";
-import { directory, download } from "./repo/download";
-import type { Repo } from "./repo/download";
+import type { Token } from "./auth/token";
+import type { ProxyRepo } from "./repo/proxy";
+import { readRepository } from "./repo/read";
 import { uploadSize } from "./repo/hosted";
 
 export { ArtifactCoordinator } from "./repo/hosted";
@@ -42,36 +43,21 @@ async function maven(request: Request, env: Env, path: string, ctx: ExecutionCon
     return new Response("Expected a file path", { status: 400 });
   }
 
-  const repo = await env.DB.prepare("SELECT name, kind, policy, public FROM repos WHERE name = ?")
-    .bind(target.repo).first<Repo>();
+  const repo = await env.DB.prepare("SELECT * FROM repos WHERE name = ?")
+    .bind(target.repo).first<ProxyRepo>();
   if (!repo) return new Response("Repository not found", { status: 404 });
   const item = target.item.join("/");
-  let actor: string | undefined;
+  let user: Token | undefined;
   if (!reading || !repo.public || request.headers.has("Authorization")) {
     const token = await authenticate(request, env);
     if (token instanceof Response) return token;
     if (!await permits(env, token, repo.name, item, !reading)) {
       return new Response("Access denied", { status: 403, headers: { "Cache-Control": "no-store" } });
     }
-    actor = token.name;
+    user = token;
   }
 
-  if (reading) {
-    if (target.directory || !item) return directory(request, env, repo, target.key);
-    const url = new URL(request.url);
-    const coords = coordinates(target.item);
-    const cacheable = request.method === "GET" && repo.public && coords && !coords.snapshot && !coords.metadata &&
-      url.hostname.includes(".") && !/^(?:\d+\.)|\.workers\.dev$/.test(url.hostname) &&
-      !request.headers.has("Range") && !request.headers.has("If-None-Match");
-    if (!cacheable) return download(request, env, repo, target.item, target.key);
-
-    const canonical = new Request(url.origin + "/" + target.key);
-    const cached = await caches.default.match(canonical);
-    if (cached) return cached;
-    const response = await download(request, env, repo, target.item, target.key);
-    if (response.status === 200) ctx.waitUntil(caches.default.put(canonical, response.clone()));
-    return response;
-  }
+  if (reading) return readRepository(request, env, ctx, repo, target, user);
 
   if (repo.kind !== "hosted") return new Response("Repository is read only", { status: 405 });
   const coords = coordinates(target.item);
@@ -82,7 +68,7 @@ async function maven(request: Request, env: Env, path: string, ctx: ExecutionCon
     return new Response("Version doesn't match the repository policy", { status: 400 });
   }
 
-  const headers = new Headers({ "X-Jarshelf-Actor": actor! });
+  const headers = new Headers({ "X-Jarshelf-Actor": user!.name });
   if (!deleting) {
     const length = uploadSize(request);
     if (length instanceof Response) return length;
