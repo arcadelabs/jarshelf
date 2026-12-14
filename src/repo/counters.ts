@@ -1,4 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
+import { fillProxy } from "./proxy";
+import type { ProxyRepo } from "./proxy";
 import { authCooldown, authFailureLimit, authWindow } from "../config";
 
 export class Counters extends DurableObject<Env> {
@@ -35,6 +37,14 @@ export class Counters extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.setUsed(Math.max(0, this.used() + bytes));
     });
+  }
+
+  private pendingProxy = Promise.resolve<unknown>(undefined);
+
+  proxy(repo: ProxyRepo, item: string[], budget: number) {
+    const operation = this.pendingProxy.then(() => fillProxy(this.env, this.ctx.storage.sql, repo, item, budget));
+    this.pendingProxy = operation.catch(() => undefined);
+    return operation;
   }
 
   private used() {

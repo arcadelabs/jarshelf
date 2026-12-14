@@ -19,3 +19,20 @@ export const tokenTouchInterval = 60 * 60_000;
 export const setupBodyLimit = 4096;
 export const publicFileAge = 31_536_000;
 export const mutableFileAge = 60;
+
+export const groupMembersLimit = 10;
+export const proxyFetchLimit = 2;
+export const proxyCacheLimit = 3_000_000_000;
+export const proxyMetadataAge = 30 * 60_000;
+export const proxyNegativeAge = 10 * 60_000;
+export const proxyTimeout = 10_000;
+export const dayMs = 86_400_000;
+
+export const proxyPresets = {
+  Central: "https://repo.maven.apache.org/maven2",
+  PaperMC: "https://repo.papermc.io/repository/maven-public",
+  Spigot: "https://hub.spigotmc.org/nexus/content/repositories/snapshots",
+  JitPack: "https://jitpack.io",
+  "Sonatype snapshots": "https://central.sonatype.com/repository/maven-snapshots",
+  Fabric: "https://maven.fabricmc.net",
+};
