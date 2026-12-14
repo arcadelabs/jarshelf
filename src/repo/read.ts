@@ -3,6 +3,7 @@ import { permits } from "../auth/token";
 import type { Token } from "../auth/token";
 import { groupHostedCost, groupMembersLimit, groupProxyCost, groupProxyEvictionCost, groupSubrequestBudget, proxyFetchLimit } from "../config";
 import { checksumSuffix, coordinates } from "../maven/path";
+import { demoHides } from "./demo";
 import { directory, download } from "./download";
 import type { ProxyRepo } from "./proxy";
 
@@ -29,11 +30,11 @@ export async function readRepository(
     let error: 502 | 507 | undefined;
     const item = target.item.join("/");
     for (const member of results) {
-      if (env.DEMO_MODE === "true" && member.kind === "proxy" || !member.public && !token && env.DEMO_MODE !== "true") continue;
+      if (demoHides(env, member) || !member.public && !token) continue;
       const cost = member.kind === "proxy" ? groupProxyCost : groupHostedCost;
       if (remaining < cost) break;
       remaining -= cost;
-      if (env.DEMO_MODE !== "true" && !member.public && !await permits(env, token!, member.name, item, false)) {
+      if (!member.public && !await permits(env, token!, member.name, item, false)) {
         remaining += cost - 1;
         continue;
       }

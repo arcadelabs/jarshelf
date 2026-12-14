@@ -1,6 +1,12 @@
 import { hex, sha256 } from "../auth/token";
 import { dayMs } from "../config";
 
+import type { Repo } from "./download";
+
+export function demoHides(env: Env, repo: Repo) {
+  return env.DEMO_MODE === "true" && (!repo.public || repo.kind === "proxy");
+}
+
 type DemoEnv = Env & { DEMO_SANDBOX_TOKEN?: string };
 
 export function demoToken(env: DemoEnv) {

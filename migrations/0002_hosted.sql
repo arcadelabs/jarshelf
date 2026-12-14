@@ -1,7 +1,6 @@
 INSERT INTO repos (name, kind, policy, public) VALUES
   ('releases', 'hosted', 'release', 1),
-  ('snapshots', 'hosted', 'snapshot', 1),
-  ('private', 'hosted', 'mixed', 0);
+  ('snapshots', 'hosted', 'snapshot', 1);
 
 CREATE TABLE tokens (
   name TEXT PRIMARY KEY,

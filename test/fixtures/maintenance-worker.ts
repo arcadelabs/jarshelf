@@ -69,6 +69,16 @@ export default {
       response.headers.set("X-Fixture-Queries", String(queries));
       return response;
     }
+    if (url.pathname === "/fixture-private") {
+      const names = await env.DB.prepare("SELECT name FROM repos WHERE public = 0").all();
+      await env.DB.batch([
+        env.DB.prepare("INSERT OR IGNORE INTO repos (name, kind, policy, public) VALUES ('private', 'hosted', 'mixed', 0)"),
+        env.DB.prepare("INSERT INTO group_members VALUES ('public', 'private', 3)"),
+        env.DB.prepare("INSERT INTO versions VALUES ('private', 'dev/jarshelf/hidden', '1.0', 0)"),
+      ]);
+      await env.STORAGE.put("private/dev/jarshelf/hidden/1.0/hidden-1.0.jar", "private fixture");
+      return Response.json(names.results);
+    }
     if (url.pathname === "/fixture-hourly") {
       await hourly(env, Date.now());
       const remaining = await env.DB.prepare("SELECT COUNT(*) AS count FROM metadata_rebuilds").first("count");

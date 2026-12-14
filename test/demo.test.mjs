@@ -35,6 +35,18 @@ test("demo seeds artifacts, disables the proxy, and scopes public writes to the 
   expect((await get(path)).status).toBe(404);
 });
 
+test("demo leaves private repos unseeded and hides any existing ones", async () => {
+  expect(await (await get("/fixture-private")).json()).toEqual([]);
+  const path = "/dev/jarshelf/hidden/1.0/hidden-1.0.jar";
+  for (const url of ["/private" + path, "/public" + path, "/api/browse?repo=private",
+    "/api/maven/latest/version/private/dev/jarshelf/hidden"]) {
+    expect((await get(url)).status, url).toBe(404);
+  }
+  const { repos } = await (await get("/api/repositories")).json();
+  expect(repos.some(({ name }) => name === "private")).toBe(false);
+  expect(await (await get("/api/search?q=hidden")).json()).toEqual({ results: [] });
+});
+
 test("demo responds with the static resting page when its counter denies a request", async () => {
   const response = await get("/fixture-cap");
   expect(response.status).toBe(429);

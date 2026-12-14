@@ -2,6 +2,7 @@ import { authenticate, permits } from "../auth/token";
 import type { ProxyRepo } from "../repo/proxy";
 import { coordinates, repoPath, segment } from "../maven/path";
 import { sortVersions } from "../maven/version";
+import { demoHides } from "../repo/demo";
 import { latestBadge } from "./library";
 
 const names = /^(?:api\/maven\/latest\/(version|details|file)|api\/badge\/(latest))\/(.+)$/;
@@ -13,9 +14,9 @@ export async function latest(request: Request, env: Env, url: URL) {
   const target = repoPath("/" + match[3]);
   if (!target || target.directory || target.item.length < 2) return new Response("Invalid artifact", { status: 400 });
   const repo = await env.DB.prepare("SELECT * FROM repos WHERE name = ?").bind(target.repo).first<ProxyRepo>();
-  if (!repo || env.DEMO_MODE === "true" && repo.kind === "proxy") return new Response("Repository not found", { status: 404 });
+  if (!repo || demoHides(env, repo)) return new Response("Repository not found", { status: 404 });
   const artifact = target.item.join("/");
-  if (!repo.public && env.DEMO_MODE !== "true") {
+  if (!repo.public) {
     if (variant === "badge") return new Response("Artifact not found", { status: 404 });
     const token = await authenticate(request, env);
     if (token instanceof Response) return token;

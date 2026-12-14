@@ -41,6 +41,8 @@ export async function setup(request: Request, env: Env) {
       SELECT 'admin', ?, 1, ? WHERE changes() = 1`).bind(hash, Date.now()),
     env.DB.prepare(`INSERT INTO audit (at, action, actor, target)
       SELECT ?, 'token.created', 'admin', 'admin' WHERE changes() = 1`).bind(Date.now()),
+    env.DB.prepare(`INSERT OR IGNORE INTO repos (name, kind, policy, public)
+      SELECT 'private', 'hosted', 'mixed', 0 WHERE changes() = 1 AND ? = 0`).bind(Number(env.DEMO_MODE === "true")),
   ]);
   if (!inserted.meta.changes) return new Response("Not found", { status: 404 });
   return setupPage(`<p class="lede">Copy this token now. You'll only see it once.</p><div class="raw tok"><pre>admin:${secret}</pre></div><a class="bb solid" href="/#/login">Sign in</a>`, 201);

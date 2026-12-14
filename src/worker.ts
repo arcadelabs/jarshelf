@@ -1,5 +1,5 @@
 import { hourly } from "./repo/cron";
-import { restPage } from "./repo/demo";
+import { demoHides, restPage } from "./repo/demo";
 import { dashboardAPI } from "./api/dashboard";
 import { serviceWorker, shell } from "./api/shell";
 import { setup } from "./api/setup";
@@ -49,10 +49,10 @@ async function maven(request: Request, env: Env, path: string, ctx: ExecutionCon
 
   const repo = await env.DB.prepare("SELECT * FROM repos WHERE name = ?")
     .bind(target.repo).first<ProxyRepo>();
-  if (!repo || env.DEMO_MODE === "true" && repo.kind === "proxy") return new Response("Repository not found", { status: 404 });
+  if (!repo || demoHides(env, repo)) return new Response("Repository not found", { status: 404 });
   const item = target.item.join("/");
   let user: Token | undefined;
-  if (reading && (repo.public || env.DEMO_MODE === "true")) {
+  if (reading && repo.public) {
     if (request.headers.has("Authorization")) user = await optionalToken(request, env, repo.name, item);
   } else {
     const token = await authenticate(request, env);

@@ -1,3 +1,4 @@
+import { demoHides } from "../repo/demo";
 import { statsFor } from "../repo/statistics";
 import { canManage, hex, permits } from "../auth/token";
 import type { Token } from "../auth/token";
@@ -9,12 +10,14 @@ import type { ProxyRepo } from "../repo/proxy";
 
 type Target = NonNullable<ReturnType<typeof repoPath>>;
 
+const demoVisible = "(? = 0 OR (r.public = 1 AND r.kind <> 'proxy'))";
 const visibleRepo = "(r.public = 1 OR ? = 1 OR EXISTS (SELECT 1 FROM permissions p WHERE p.repo = r.name AND p.token = ?))";
 
 export async function repositories(env: Env, user: Token | null) {
   const { results } = await env.DB.prepare(`SELECT r.*, COALESCE(usage.bytes, 0) AS bytes
     FROM repos r LEFT JOIN (SELECT repo, SUM(size) AS bytes FROM files GROUP BY repo) usage ON usage.repo = r.name
-    WHERE (${visibleRepo} OR ? = 1) AND (? = 0 OR r.kind <> 'proxy') ORDER BY r.name`).bind(user?.admin ?? 0, user?.name ?? null, Number(env.DEMO_MODE === "true"), Number(env.DEMO_MODE === "true"))
+    WHERE ${visibleRepo} AND ${demoVisible} ORDER BY r.name`)
+    .bind(user?.admin ?? 0, user?.name ?? null, Number(env.DEMO_MODE === "true"))
     .all<ProxyRepo & { bytes: number }>();
   const { results: groups } = await env.DB.prepare("SELECT repo, member FROM group_members ORDER BY position")
     .all<{ repo: string; member: string }>();
@@ -33,10 +36,11 @@ export async function overview(env: Env, user: Token | null) {
   const repos = await repositories(env, user);
   const [recent, count, cap] = await env.DB.batch<Record<string, unknown>>([
     env.DB.prepare(`SELECT f.repo, f.artifact_path, f.version, f.uploader, f.uploaded_at, f.size FROM files f
-      JOIN repos r ON r.name = f.repo WHERE (r.public = 1 OR ? = 1) AND f.version IS NOT NULL
-      ORDER BY f.uploaded_at DESC LIMIT ?`).bind(user?.admin ?? 0, apiPageSize),
+      JOIN repos r ON r.name = f.repo WHERE (r.public = 1 OR ? = 1) AND ${demoVisible} AND f.version IS NOT NULL
+      ORDER BY f.uploaded_at DESC LIMIT ?`).bind(user?.admin ?? 0, Number(env.DEMO_MODE === "true"), apiPageSize),
     env.DB.prepare(`SELECT COUNT(*) AS total FROM (SELECT v.repo, v.artifact_path FROM versions v
-      JOIN repos r ON r.name = v.repo WHERE r.public = 1 OR ? = 1 GROUP BY v.repo, v.artifact_path)`).bind(user?.admin ?? 0),
+      JOIN repos r ON r.name = v.repo WHERE (r.public = 1 OR ? = 1) AND ${demoVisible} GROUP BY v.repo, v.artifact_path)`)
+      .bind(user?.admin ?? 0, Number(env.DEMO_MODE === "true")),
     env.DB.prepare("SELECT value FROM settings WHERE name = 'storage_limit'"),
   ]);
   const used = user?.admin
@@ -57,17 +61,17 @@ export async function search(env: Env, user: Token | null, query: string) {
     WHERE (r.public = 1 OR ? = 1 OR EXISTS (SELECT 1 FROM permissions p
       WHERE p.repo = v.repo AND p.token = ? AND (p.path_prefix = '' OR v.artifact_path = p.path_prefix
         OR substr(v.artifact_path, 1, length(p.path_prefix) + 1) = p.path_prefix || '/')))
-      AND (instr(lower(replace(v.artifact_path, '/', '.')), ?) > 0 OR instr(lower(v.version), ?) > 0)
+      AND ${demoVisible} AND (instr(lower(replace(v.artifact_path, '/', '.')), ?) > 0 OR instr(lower(v.version), ?) > 0)
     ORDER BY v.deployed_at DESC, v.artifact_path LIMIT ?`)
-    .bind(user?.admin ?? 0, user?.name ?? null, value, value, apiPageSize).all();
+    .bind(user?.admin ?? 0, user?.name ?? null, Number(env.DEMO_MODE === "true"), value, value, apiPageSize).all();
   return Response.json({ results });
 }
 
 export async function library(env: Env, user: Token | null, url: URL, route: string, target: Target) {
   const repo = await env.DB.prepare("SELECT * FROM repos WHERE name = ?").bind(target.repo).first<ProxyRepo>();
-  if (!repo || (env.DEMO_MODE === "true" && repo.kind === "proxy")) return new Response("Repository not found", { status: 404 });
+  if (!repo || demoHides(env, repo)) return new Response("Repository not found", { status: 404 });
   const path = target.item.join("/");
-  const allowed = repo.public || env.DEMO_MODE === "true" || (user && await permits(env, user, repo.name, path, false));
+  const allowed = repo.public || (user && await permits(env, user, repo.name, path, false));
   if (!allowed) return new Response("Access denied", { status: user ? 403 : 401 });
   if (route === "browse") {
     const prefix = target.key + "/";
