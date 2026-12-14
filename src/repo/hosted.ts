@@ -1,19 +1,21 @@
+import { deliverNotices, notifyLater } from "./deploy-notice";
+import { retentionPlan } from "./retention";
 import { DurableObject } from "cloudflare:workers";
 import { audit } from "../audit";
 import { hex } from "../auth/token";
-import { checksumTextLimit, metadataWriteInterval, storageLimit, uploadLimit } from "../config";
+import { checksumTextLimit, metadataWriteInterval, sandboxStorageLimit, sandboxUploadLimit, storageLimit, uploadLimit } from "../config";
 import { artifactMetadata } from "../maven/metadata";
 import { checksumSuffix, coordinates } from "../maven/path";
 import { contentType } from "./download";
 
 const checksumBytes: Record<string, number> = { md5: 16, sha1: 20, sha256: 32, sha512: 64 };
 
-export function uploadSize(request: Request) {
+export function uploadSize(request: Request, limit = uploadLimit) {
   const value = request.headers.get("Content-Length");
   if (value === null) return new Response("Content-Length required", { status: 411 });
   if (!/^\d+$/.test(value)) return new Response("Invalid Content-Length", { status: 400 });
   const length = Number(value);
-  if (length > uploadLimit) return new Response("Uploads are limited to 100 MB", { status: 413 });
+  if (length > limit) return new Response(`Uploads are limited to ${limit / 1_000_000} MB`, { status: 413 });
   return length;
 }
 
@@ -48,29 +50,82 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     return this.serialize(() => this.writeMetadata(repo, artifact));
   }
 
+  alarm() {
+    return this.flushNotices(Date.now());
+  }
+
+  flushNotices(now: number) {
+    return this.serialize(() => deliverNotices(this.env, this.ctx.storage, now));
+  }
+
   deleteVersion(repo: string, artifact: string, version: string, actor: string) {
+    return this.serialize(() => this.removeVersion(repo, artifact, version, actor));
+  }
+
+  retain(repo: string, artifact: string, version: string, keep: number, days: number, now: number) {
     return this.serialize(async () => {
-      const prefix = `${repo}/${artifact}/${version}/`;
       const { results } = await this.env.DB.prepare(
-        "SELECT key, size FROM files WHERE repo = ? AND artifact_path = ? AND version = ?",
-      ).bind(repo, artifact, version).all<{ key: string; size: number }>();
-      const files = results.filter((file) => file.key.startsWith(prefix));
-      if (!files.length) return false;
-      const deleteBatch = 1000;
-      for (let i = 0; i < files.length; i += deleteBatch) {
-        await this.env.STORAGE.delete(files.slice(i, i + deleteBatch).map(({ key }) => key));
-      }
-      await this.quota().adjust(-files.reduce((bytes, file) => bytes + file.size, 0));
+        "SELECT key, size, uploaded_at FROM files WHERE repo = ? AND artifact_path = ? AND version = ?",
+      ).bind(repo, artifact, version).all<{ key: string; size: number; uploaded_at: number }>();
+      const plan = retentionPlan(results, artifact.split("/").at(-1)!, version, keep, days, now);
+      if (plan.whole) return this.removeVersion(repo, artifact, version, "jarshelf");
+      if (!plan.old.length) return false;
+
+      const keys = new Set(plan.old);
+      await this.env.STORAGE.delete(plan.old);
+      await this.adjustQuota(repo + "/", -results.filter(({ key }) => keys.has(key)).reduce((sum, { size }) => sum + size, 0));
       await this.env.DB.batch([
-        this.env.DB.prepare("DELETE FROM files WHERE repo = ? AND artifact_path = ? AND version = ?")
-          .bind(repo, artifact, version),
-        this.env.DB.prepare("DELETE FROM versions WHERE repo = ? AND artifact_path = ? AND version = ?")
-          .bind(repo, artifact, version),
-        audit(this.env, "version.deleted", actor, prefix.slice(0, -1)),
+        this.env.DB.prepare("DELETE FROM files WHERE key IN (SELECT value FROM json_each(?))").bind(JSON.stringify(plan.old)),
+        audit(this.env, "snapshots.retained", "jarshelf", `${repo}/${artifact}/${version}`),
       ]);
       await this.writeMetadata(repo, artifact);
       return true;
     });
+  }
+
+  wipeSandbox() {
+    return this.serialize(async () => {
+      if (this.env.DEMO_MODE !== "true") return;
+      let cursor: string | undefined;
+      let bytes = 0;
+      do {
+        const list = await this.env.STORAGE.list({ prefix: "sandbox/", cursor, limit: 1000 });
+        if (list.objects.length) {
+          await this.env.STORAGE.delete(list.objects.map(({ key }) => key));
+          bytes += list.objects.reduce((total, object) => total + object.size, 0);
+        }
+        cursor = list.truncated ? list.cursor : undefined;
+      } while (cursor);
+      await this.env.DB.batch([
+        this.env.DB.prepare("DELETE FROM versions WHERE repo = 'sandbox'"),
+        this.env.DB.prepare("DELETE FROM files WHERE repo = 'sandbox'"),
+        audit(this.env, "sandbox.wiped", "jarshelf", "sandbox"),
+      ]);
+      await this.adjustQuota("sandbox/", -bytes);
+    });
+  }
+
+  private async removeVersion(repo: string, artifact: string, version: string, actor: string) {
+    const prefix = `${repo}/${artifact}/${version}/`;
+    const { results } = await this.env.DB.prepare(
+      "SELECT key, size FROM files WHERE repo = ? AND artifact_path = ? AND version = ?",
+    ).bind(repo, artifact, version).all<{ key: string; size: number }>();
+    const files = results.filter((file) => file.key.startsWith(prefix));
+    if (!files.length) return false;
+    const deleteBatch = 1000;
+    for (let i = 0; i < files.length; i += deleteBatch) {
+      await this.env.STORAGE.delete(files.slice(i, i + deleteBatch).map(({ key }) => key));
+    }
+    await this.adjustQuota(prefix, -files.reduce((bytes, file) => bytes + file.size, 0));
+    await this.env.DB.batch([
+      this.env.DB.prepare("DELETE FROM files WHERE repo = ? AND artifact_path = ? AND version = ?")
+        .bind(repo, artifact, version),
+      this.env.DB.prepare("DELETE FROM versions WHERE repo = ? AND artifact_path = ? AND version = ?")
+        .bind(repo, artifact, version),
+      audit(this.env, "version.deleted", actor, prefix.slice(0, -1)),
+    ]);
+    await this.writeMetadata(repo, artifact);
+    return true;
   }
 
   private serialize<T>(work: () => Promise<T>) {
@@ -89,6 +144,16 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     return this.env.COUNTERS.getByName("quota");
   }
 
+  private sandbox(key: string) {
+    return this.env.DEMO_MODE === "true" && key.startsWith("sandbox/");
+  }
+
+  private async adjustQuota(key: string, bytes: number) {
+    if (!bytes) return;
+    await this.quota().adjust(bytes);
+    if (this.sandbox(key)) await this.env.COUNTERS.getByName("sandbox-quota").adjust(bytes);
+  }
+
   private async storedWrite(
     key: string, body: string | ReadableStream | null, size: number, actor: string, immutable: boolean,
   ) {
@@ -98,15 +163,19 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     const reserved = Math.max(0, delta);
     const quota = this.quota();
     if (!await quota.reserve(reserved, await this.cap())) return undefined;
+    if (this.sandbox(key) && !await this.env.COUNTERS.getByName("sandbox-quota").reserve(reserved, sandboxStorageLimit)) {
+      await quota.adjust(-reserved);
+      return undefined;
+    }
     let object: R2Object | null;
     try {
       object = await this.env.STORAGE.put(key, body, objectOptions(key, actor, immutable));
     } catch (error) {
-      await quota.adjust(-reserved);
+      await this.adjustQuota(key, -reserved);
       throw error;
     }
     const adjustment = object ? object.size - (old?.size ?? 0) - reserved : -reserved;
-    if (adjustment !== 0) await quota.adjust(adjustment);
+    await this.adjustQuota(key, adjustment);
     return object && { object, old };
   }
 
@@ -126,7 +195,7 @@ export class ArtifactCoordinator extends DurableObject<Env> {
       return new Response(null, { status: found ? 204 : 404 });
     }
 
-    const length = uploadSize(request);
+    const length = uploadSize(request, this.sandbox(key) ? sandboxUploadLimit : uploadLimit);
     if (length instanceof Response) return length;
     if (metadata && !coords) {
       const path = item.slice(0, -1).join("/");
@@ -188,6 +257,8 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     }
     const results = await this.env.DB.batch(statements);
     if (coords && results[2]?.meta.changes) await this.writeMetadata(repo, coords.artifactPath);
+    await notifyLater(this.env, this.ctx.storage, repo, item, actor, object.size,
+      request.headers.get("X-Jarshelf-Origin") ?? new URL(request.url).origin);
     return new Response(null, { status: 201 });
   }
 
@@ -202,7 +273,7 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     if (objects.every((object) => !object) && action === "delete") return false;
     await this.env.STORAGE.delete(keys);
     const freed = objects.reduce((sum, entry) => sum + (entry?.size ?? 0), 0);
-    if (freed) await this.quota().adjust(-freed);
+    await this.adjustQuota(key, -freed);
 
     const statements = [
       ...keys.map((key) => this.env.DB.prepare("DELETE FROM files WHERE key = ?").bind(key)),
@@ -230,7 +301,7 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     if (!present.length) return;
     await this.env.STORAGE.delete(present.map((object) => object.key));
     const freed = present.reduce((sum, entry) => sum + entry.size, 0);
-    if (freed) await this.quota().adjust(-freed);
+    await this.adjustQuota(key, -freed);
     await this.env.DB.batch(present.map(({ key }) =>
       this.env.DB.prepare("DELETE FROM files WHERE key = ?").bind(key),
     ));
@@ -248,7 +319,7 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     if (xml === undefined) {
       if (!old) return;
       await this.env.STORAGE.delete(key);
-      await this.quota().adjust(-old.size);
+      await this.adjustQuota(key, -old.size);
     } else {
       const result = await this.storedWrite(key, xml, new TextEncoder().encode(xml).length, "jarshelf", false);
       if (!result) {

@@ -1,7 +1,9 @@
+import { demoToken, seedDemo } from "./demo";
+import { countDownload, flushCounts } from "./statistics";
 import { DurableObject } from "cloudflare:workers";
 import { fillProxy } from "./proxy";
 import type { ProxyRepo } from "./proxy";
-import { authCooldown, authFailureLimit, authWindow } from "../config";
+import { authCooldown, authFailureLimit, authWindow, dayMs, demoDailyRequests } from "../config";
 
 export class Counters extends DurableObject<Env> {
   private failures = 0;
@@ -37,6 +39,67 @@ export class Counters extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.setUsed(Math.max(0, this.used() + bytes));
     });
+  }
+
+  private seeding: Promise<boolean> | undefined;
+
+  async seed(origin: string) {
+    if (await this.ctx.storage.get<boolean>("seeded")) return true;
+    if (!demoToken(this.env)) return false;
+    if (!this.seeding) {
+      this.seeding = seedDemo(this.env, origin).then(async (result) => {
+        if (result) await this.ctx.storage.put("seeded", true);
+        return result;
+      }).finally(() => { this.seeding = undefined; });
+    }
+    return this.seeding;
+  }
+
+  countDemo(time: number) {
+    const day = Math.floor(time / dayMs);
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      sql.exec("CREATE TABLE IF NOT EXISTS daily (day INTEGER PRIMARY KEY, requests INTEGER NOT NULL)");
+      const count = sql.exec<{ requests: number }>("SELECT requests FROM daily WHERE day = ?", day).toArray()[0]?.requests ?? 0;
+      if (count >= demoDailyRequests) return false;
+      sql.exec("DELETE FROM daily WHERE day < ?", day);
+      sql.exec(`INSERT INTO daily VALUES (?, 1)
+        ON CONFLICT(day) DO UPDATE SET requests = requests + 1`, day);
+      return true;
+    });
+  }
+
+  private flushing: Promise<number> | undefined;
+
+  async download(repo: string, artifact: string, version: string, time: number) {
+    const key = JSON.stringify([repo, artifact, version, Math.floor(time / dayMs)]);
+    countDownload(this.ctx.storage, key);
+    const alarm = await this.ctx.storage.getAlarm();
+    if (alarm === null) await this.ctx.storage.setAlarm((Math.floor(time / 3_600_000) + 1) * 3_600_000);
+  }
+
+  flushDownloads() {
+    if (!this.flushing) {
+      this.flushing = flushCounts(this.env, this.ctx.storage).finally(() => { this.flushing = undefined; });
+    }
+    return this.flushing;
+  }
+
+  async alarm() {
+    const remaining = await this.flushDownloads();
+    if (remaining) await this.ctx.storage.setAlarm(Date.now() + 1000);
+  }
+
+  async recount() {
+    const carry = await this.ctx.storage.get<{ cursor: string; total: number }>("storageScan");
+    const list = await this.env.STORAGE.list({ cursor: carry?.cursor, limit: 1000 });
+    const bytes = (carry?.total ?? 0) + list.objects.reduce((sum, item) => sum + item.size, 0);
+    if (list.truncated) {
+      await this.ctx.storage.put("storageScan", { cursor: list.cursor, total: bytes });
+    } else {
+      this.ctx.storage.transactionSync(() => this.setUsed(Math.max(this.used(), bytes)));
+      await this.ctx.storage.delete("storageScan");
+    }
   }
 
   private pendingProxy = Promise.resolve<unknown>(undefined);

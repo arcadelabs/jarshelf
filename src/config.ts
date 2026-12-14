@@ -42,3 +42,11 @@ export const apiBodyLimit = 32_768;
 export const apiPageSize = 50;
 export const snapshotBuilds = 10;
 export const snapshotDays = 90;
+
+export const auditDays = 90;
+export const statsDays = 30;
+export const flushRows = 250;
+export const notifyWait = 30_000;
+export const demoDailyRequests = 15_000;
+export const sandboxUploadLimit = 5_000_000;
+export const sandboxStorageLimit = 50_000_000;

@@ -13,6 +13,10 @@ export type ProxyRepo = Repo & {
   metadata_ttl: number | null;
   negative_ttl: number | null;
   cache_limit: number | null;
+  keep_builds: number | null;
+  snapshot_age: number | null;
+  notify: number;
+  notify_snapshots: number;
 };
 
 type Entry = { key: string; bytes: number; expires: number; day: number; missing: number };
