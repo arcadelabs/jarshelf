@@ -84,6 +84,7 @@ function configure(sql: SqlStorage) {
   )`);
   sql.exec("CREATE INDEX IF NOT EXISTS proxy_lru ON proxy_entries(missing, day, key)");
   sql.exec("CREATE INDEX IF NOT EXISTS proxy_repo ON proxy_entries(repo, missing, key)");
+  sql.exec("CREATE TABLE IF NOT EXISTS proxy_sources (repo TEXT PRIMARY KEY, source TEXT NOT NULL)");
 }
 
 function remember(sql: SqlStorage, repo: string, entry: Entry) {
@@ -131,6 +132,13 @@ export async function fillProxy(
   if (!base || !groupAllowed(repo, item)) return { status: 404, used: 0 };
   const key = repo.name + "/" + item.join("/");
   configure(sql);
+  const identity = JSON.stringify([base.href, repo.upstream_secret]);
+  const previous = sql.exec<{ source: string }>("SELECT source FROM proxy_sources WHERE repo = ?", repo.name).toArray()[0];
+  if (previous?.source !== identity) {
+    sql.exec("UPDATE proxy_entries SET expires = 0 WHERE repo = ?", repo.name);
+    sql.exec(`INSERT INTO proxy_sources VALUES (?, ?)
+      ON CONFLICT(repo) DO UPDATE SET source = excluded.source`, repo.name, identity);
+  }
   const day = Math.floor(Date.now() / dayMs);
   const entry = sql.exec<Entry>("SELECT key, bytes, expires, day, missing FROM proxy_entries WHERE key = ?", key).toArray()[0];
   if (entry && entry.expires > Date.now()) {

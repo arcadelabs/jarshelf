@@ -58,7 +58,11 @@ export async function readRepository(
     !request.headers.has("Range") && !request.headers.has("If-None-Match");
   if (!cacheable) return recordDownload(request, await download(request, env, repo, target.item, target.key), env, ctx, repo.name, target.item);
 
-  const canonical = new Request(url.origin + "/" + target.key);
+  const uploaded = await env.DB.prepare("SELECT uploaded_at FROM files WHERE key = ?")
+    .bind(target.key).first<number>("uploaded_at");
+  if (uploaded === null) return download(request, env, repo, target.item, target.key);
+  // Tie an edge entry to the indexed upload so a delete or a new upload takes effect in every PoP.
+  const canonical = new Request(url.origin + "/" + target.key + "?uploaded=" + uploaded);
   const cached = await caches.default.match(canonical);
   if (cached) return recordDownload(request, cached, env, ctx, repo.name, target.item);
   const response = await download(request, env, repo, target.item, target.key);
