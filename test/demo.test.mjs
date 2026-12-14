@@ -63,3 +63,11 @@ test("demo responds with the static resting page when its counter denies a reque
   expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(0);
   expect(await response.text()).toContain("Demo resting");
 });
+
+test("a resting isolate skips D1 and the Durable Objects until UTC midnight", async () => {
+  expect(await (await get("/fixture-rest-cycle")).json()).toEqual([
+    { status: 429, calls: ["demo-budget"] },
+    { status: 429, calls: [] },
+    { status: 200, calls: ["demo-budget", "demo-seed", "D1"] },
+  ]);
+});

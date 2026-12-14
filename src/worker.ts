@@ -4,7 +4,7 @@ import { dashboardAPI } from "./api/dashboard";
 import { serviceWorker, shell } from "./api/shell";
 import { setup } from "./api/setup";
 import { authenticate, canManage, optionalToken, permits } from "./auth/token";
-import { project, sandboxUploadLimit, uploadLimit } from "./config";
+import { dayMs, project, sandboxUploadLimit, uploadLimit } from "./config";
 import { checksumSuffix, coordinates, repoPath } from "./maven/path";
 import type { Token } from "./auth/token";
 import type { ProxyRepo } from "./repo/proxy";
@@ -90,15 +90,21 @@ async function maven(request: Request, env: Env, path: string, ctx: ExecutionCon
   );
 }
 
+let demoRestingUntil = 0;
+
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext, now = Date.now()) {
     // URL.pathname can normalize dot segments before the path validator sees them.
     const path = /^https?:\/\/[^/?#]+([^?#]*)/.exec(request.url)?.[1];
     if (!path) return new Response("Invalid path", { status: 400 });
 
     try {
       if (env.DEMO_MODE === "true") {
-        if (!await env.COUNTERS.getByName("demo-budget").countDemo(Date.now())) return await restPage(env, request);
+        if (now < demoRestingUntil) return await restPage(env, request, now);
+        if (!await env.COUNTERS.getByName("demo-budget").countDemo(now)) {
+          demoRestingUntil = Math.max(demoRestingUntil, now - now % dayMs + dayMs);
+          return await restPage(env, request, now);
+        }
         if (!await env.COUNTERS.getByName("demo-seed").seed(new URL(request.url).origin)) {
           return new Response("The demo isn't configured", { status: 503 });
         }

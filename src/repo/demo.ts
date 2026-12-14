@@ -1,6 +1,5 @@
 import { hex, sha256 } from "../auth/token";
 import { dayMs } from "../config";
-
 import type { Repo } from "./download";
 
 export function demoHides(env: Env, repo: Repo) {
@@ -15,12 +14,12 @@ export function demoToken(env: DemoEnv) {
     ? "sandbox:" + secret : null;
 }
 
-export async function restPage(env: Env, request: Request) {
+export async function restPage(env: Env, request: Request, now: number) {
   const file = await env.ASSETS.fetch(new URL("/assets/demo-resting.html", request.url).href);
   const headers = new Headers(file.headers);
   headers.delete("Location");
   headers.set("Cache-Control", "no-store");
-  headers.set("Retry-After", String(Math.ceil((dayMs - Date.now() % dayMs) / 1000)));
+  headers.set("Retry-After", String(Math.ceil((dayMs - now % dayMs) / 1000)));
   headers.set("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'");
   return new Response(request.method === "HEAD" ? null : file.body, { status: 429, headers });
 }

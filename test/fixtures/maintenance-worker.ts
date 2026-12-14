@@ -100,6 +100,22 @@ export default {
       await stub.retain("snapshots", "dev/jarshelf/widget", "2.0-SNAPSHOT", 1, 90, Date.now() + futureDays * 86_400_000);
       return new Response(null, { status: 204 });
     }
+    if (url.pathname === "/fixture-rest-cycle") {
+      const midnight = Date.UTC(2030, 0, 2);
+      const calls: string[] = [];
+      const COUNTERS = { getByName(name: string) {
+        calls.push(name);
+        return { countDemo: async (now: number) => now >= midnight, seed: async () => true };
+      } } as unknown as Env["COUNTERS"];
+      const DB = { prepare(sql: string) { calls.push("D1"); return env.DB.prepare(sql); } } as D1Database;
+      const statuses = [];
+      for (const now of [midnight - 2000, midnight - 1000, midnight]) {
+        const response = await worker.fetch(new Request(url.origin + "/api/health"), { ...env, COUNTERS, DB }, ctx, now);
+        await response.body?.cancel();
+        statuses.push({ status: response.status, calls: calls.splice(0) });
+      }
+      return Response.json(statuses);
+    }
     if (url.pathname === "/fixture-cap") {
       const blockedCounters = { getByName: () => ({ countDemo: async () => false }) } as unknown as Env["COUNTERS"];
       return worker.fetch(new Request(url.origin + "/"), { ...env, COUNTERS: blockedCounters }, ctx);
