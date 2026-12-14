@@ -38,5 +38,8 @@ test("demo seeds artifacts, disables the proxy, and scopes public writes to the 
 test("demo responds with the static resting page when its counter denies a request", async () => {
   const response = await get("/fixture-cap");
   expect(response.status).toBe(429);
+  expect(response.headers.get("content-type")).toContain("text/html");
+  expect(response.headers.has("location")).toBe(false);
+  expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(0);
   expect(await response.text()).toContain("Demo resting");
 });

@@ -12,6 +12,7 @@ export function demoToken(env: DemoEnv) {
 export async function restPage(env: Env, request: Request) {
   const file = await env.ASSETS.fetch(new URL("/assets/demo-resting.html", request.url).href);
   const headers = new Headers(file.headers);
+  headers.delete("Location");
   headers.set("Cache-Control", "no-store");
   headers.set("Retry-After", String(Math.ceil((dayMs - Date.now() % dayMs) / 1000)));
   headers.set("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'");
