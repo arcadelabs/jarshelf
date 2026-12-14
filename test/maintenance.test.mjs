@@ -89,3 +89,9 @@ test("latest details checks 60 versions in one query after repo lookup", async (
   expect(response.headers.get("x-fixture-queries")).toBe("2");
   expect(await response.json()).toEqual({ type: "FILE", name: "many-1.1.jar" });
 });
+
+test("Discord waits 30 seconds and audits one failure for the deploy", async () => {
+  expect(await (await get("/fixture-discord-failure")).json()).toEqual({
+    before: [], after: [{ action: "discord.failed" }],
+  });
+});

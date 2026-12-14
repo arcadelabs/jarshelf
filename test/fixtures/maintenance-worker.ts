@@ -1,5 +1,6 @@
 import worker from "../../src/worker";
 import { ArtifactCoordinator as Coordinator } from "../../src/worker";
+import { deliverNotices, notifyLater } from "../../src/repo/deploy-notice";
 import { hourly } from "../../src/repo/cron";
 export { Counters } from "../../src/worker";
 
@@ -19,6 +20,22 @@ export class ArtifactCoordinator extends Coordinator {
         return typeof value === "function" ? value.bind(bucket) : value;
       },
     }) });
+  }
+
+  async discordFailure(origin: string) {
+    const env = { ...this.env, OUTBOUND_WEBHOOK_URL: undefined };
+    const start = Date.UTC(2030, 0, 1);
+    const item = ["dev", "jarshelf", "rejected", "9.0", "rejected-9.0.jar"];
+    const { storage } = this.ctx;
+    await notifyLater(env, storage, "releases", item, "fixture", 7, origin, start);
+    await notifyLater(env, storage, "releases", item, "fixture", 7, origin, start + 10_000);
+    const actions = () => env.DB.prepare("SELECT action FROM audit WHERE target = ? ORDER BY id")
+      .bind("dev.jarshelf:rejected:9.0").all<{ action: string }>();
+    await deliverNotices(env, storage, start + 29_999);
+    const before = await actions();
+    await deliverNotices(env, storage, start + 30_000);
+    await deliverNotices(env, storage, start + 60_000);
+    return { before: before.results, after: (await actions()).results };
   }
 }
 
@@ -56,6 +73,10 @@ export default {
       await hourly(env, Date.now());
       const remaining = await env.DB.prepare("SELECT COUNT(*) AS count FROM metadata_rebuilds").first("count");
       return Response.json({ remaining });
+    }
+    if (url.pathname === "/fixture-discord-failure") {
+      const stub = env.ARTIFACTS.getByName("releases/dev/jarshelf/rejected") as DurableObjectStub<ArtifactCoordinator>;
+      return Response.json(await stub.discordFailure(url.origin));
     }
     if (url.pathname === "/fixture-flush") {
       await env.COUNTERS.getByName("downloads").flushDownloads();

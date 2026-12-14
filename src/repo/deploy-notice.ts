@@ -12,13 +12,17 @@ type Notice = {
 
 type HookEnv = Env & { OUTBOUND_WEBHOOK_URL?: string; OUTBOUND_WEBHOOK_SECRET?: string };
 
-async function send(url: string, body: string, extra: Record<string, string> = {}) {
+function post(url: string, body: string, extra: Record<string, string> = {}) {
+  return fetch(url, {
+    method: "POST", redirect: "manual", signal: AbortSignal.timeout(proxyTimeout),
+    headers: { "Content-Type": "application/json", ...extra }, body,
+  });
+}
+
+async function send(url: string, body: string, extra: Record<string, string>) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await fetch(url, {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(proxyTimeout),
-        headers: { "Content-Type": "application/json", ...extra }, body,
-      });
+      const response = await post(url, body, extra);
       await response.body?.cancel();
       if (response.ok) return true;
     } catch {
@@ -28,8 +32,23 @@ async function send(url: string, body: string, extra: Record<string, string> = {
   return false;
 }
 
+export async function sendDiscord(url: string, body: string) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await post(url, body).catch(() => undefined);
+    if (!response) continue;
+    await response.body?.cancel().catch(() => undefined);
+    if (response.ok) return true;
+    const retry = response.headers.get("Retry-After");
+    if (attempt !== 0 || response.status !== 429 || !retry) break;
+    const delay = /^\d+(?:\.\d+)?$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+    if (!Number.isFinite(delay) || delay > notifyWait) break;
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+  return false;
+}
+
 export async function notifyLater(
-  env: HookEnv, storage: DurableObjectStorage, repo: string, item: string[], actor: string, size: number, origin: string,
+  env: HookEnv, storage: DurableObjectStorage, repo: string, item: string[], actor: string, size: number, origin: string, now = Date.now(),
 ) {
   if (env.DEMO_MODE === "true" || !discordURL(env) && !(env.OUTBOUND_WEBHOOK_URL && env.OUTBOUND_WEBHOOK_SECRET)) return;
   const coords = coordinates(item);
@@ -47,7 +66,7 @@ export async function notifyLater(
   if (!settings?.notify || (coords.snapshot && !settings.notify_snapshots)) return;
   const key = "notice:" + coords.version;
   if (await storage.get(key)) return;
-  const due = Date.now() + notifyWait;
+  const due = now + notifyWait;
   await storage.put<Notice>(key, {
     id: crypto.randomUUID(), repo, artifact: coords.artifactPath, version: coords.version, actor, size, due, origin,
   });
@@ -77,7 +96,7 @@ export async function deliverNotices(env: HookEnv, storage: DurableObjectStorage
     const payload = { event: "deploy", ...event, gav, url: link };
     const discord = discordURL(env);
     if (discord) {
-      const ok = await send(discord.href, JSON.stringify({
+      const ok = await sendDiscord(discord.href, JSON.stringify({
         allowed_mentions: { parse: [] },
         embeds: [{ title: gav, url: link, fields: [
           { name: "Repository", value: event.repo },
