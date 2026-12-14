@@ -1,0 +1,36 @@
+import worker from "../../src/worker";
+export { ArtifactCoordinator, Counters } from "../../src/worker";
+
+const counts = new Map<string, number>();
+const original = globalThis.fetch;
+const bytes = new TextEncoder().encode("proxy test data");
+
+globalThis.fetch = (async (input, init) => {
+  const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+  if (url.hostname !== "fixture.example.com") return original(input, init);
+  counts.set(url.pathname, (counts.get(url.pathname) ?? 0) + 1);
+
+  if (url.pathname.includes("/blocked/")) {
+    throw new Error("Blocked group must never reach the upstream");
+  }
+  if (url.pathname.includes("/missing/")) {
+    return new Response(null, { status: counts.get(url.pathname) === 1 ? 404 : 500 });
+  }
+  if (url.pathname.endsWith(".sha1")) {
+    const checksum = new Uint8Array(await crypto.subtle.digest("SHA-1", bytes));
+    return new Response(Array.from(checksum, (byte) => byte.toString(16).padStart(2, "0")).join(""));
+  }
+  const body = url.pathname.includes("/truncated/") ? bytes.slice(0, -2) :
+    url.pathname.includes("/corrupt/") ? new Uint8Array(bytes.length) : bytes;
+  return new Response(body, { headers: { "Content-Length": String(bytes.length) } });
+}) as typeof fetch;
+
+export default {
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    if (request.url.includes("/fixture-cached?")) {
+      const key = new URL(request.url).searchParams.get("key");
+      return env.STORAGE.head(key!).then((object) => Response.json({ cached: object !== null }));
+    }
+    return worker.fetch(request, env, ctx);
+  },
+};

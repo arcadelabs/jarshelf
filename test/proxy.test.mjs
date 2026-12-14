@@ -1,0 +1,56 @@
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { localWorker } from "../scripts/local-worker.mjs";
+
+let worker;
+beforeAll(async () => {
+  worker = await localWorker({
+    entrypoint: "test/fixtures/proxy-worker.ts",
+    seed: `UPDATE repos SET upstream_url = 'https://fixture.example.com', block_groups = '["dev.blocked"]', cache_limit = 30 WHERE name = 'central';`,
+  });
+}, 50_000);
+afterAll(async () => { await worker?.close(); });
+
+const get = (path) => fetch(worker.url + path);
+
+test("group serves the first verified proxy hit and remembers it", async () => {
+  const path = "/dev/fixture/sample/1.0/sample-1.0.jar";
+  const hit = await get("/public" + path);
+  expect(hit.status).toBe(200);
+  expect(await hit.text()).toBe("proxy test data");
+  const state = await get("/fixture-cached?key=central" + path);
+  expect(await state.json()).toEqual({ cached: true });
+  const cached = await get("/central" + path);
+  expect(await cached.text()).toBe("proxy test data");
+});
+
+test("an incomplete or corrupted upstream body never enters the cache", async () => {
+  for (const fixture of ["truncated", "corrupt"]) {
+    const path = `/dev/${fixture}/sample/1.0/sample-1.0.jar`;
+    expect((await get("/central" + path)).status).toBe(502);
+    const state = await get("/fixture-cached?key=central" + path);
+    expect(await state.json()).toEqual({ cached: false });
+  }
+});
+
+test("a blocked group returns 404 without calling the upstream", async () => {
+  const path = "/dev/blocked/sample/1.0/sample-1.0.jar";
+  expect((await get("/central" + path)).status).toBe(404);
+  const state = await get("/fixture-cached?key=central" + path);
+  expect(await state.json()).toEqual({ cached: false });
+});
+
+test("a confirmed upstream 404 is negative cached", async () => {
+  for (let i = 0; i < 2; i++) {
+    expect((await get("/central/dev/missing/sample/1.0/sample-1.0.jar")).status).toBe(404);
+  }
+});
+
+
+test("proxy cache evicts older entries when its share fills", async () => {
+  for (const name of ["zeta", "zulu"]) {
+    const path = `/central/dev/fixture/${name}/1.0/${name}-1.0.jar`;
+    expect((await get(path)).status).toBe(200);
+  }
+  const state = await get("/fixture-cached?key=central/dev/fixture/sample/1.0/sample-1.0.jar");
+  expect(await state.json()).toEqual({ cached: false });
+});
