@@ -75,7 +75,7 @@ test("the hourly run repairs metadata after a committed upload", async () => {
   const key = base + "1.0/repair-1.0.jar";
   const failed = await put(key, "artifact");
   expect(failed.status).toBe(500);
-  expect(await failed.text()).toBe("Repository request failed");
+  expect(await failed.text()).toMatch(/^Repository request failed \([a-f0-9]{8}\)$/);
   expect(await (await get(key)).text()).toBe("artifact");
   expect((await get(base + "maven-metadata.xml")).status).toBe(404);
 

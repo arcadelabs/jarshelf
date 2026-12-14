@@ -108,7 +108,7 @@ export default {
       if (path === "/" && request.method === "GET") return await shell(request, env);
       if (path === "/sw.js" && request.method === "GET") return serviceWorker();
       if (path.startsWith("/assets/") || path.startsWith("/fonts/") || path === "/manifest.webmanifest") {
-        return env.ASSETS.fetch(request);
+        return await env.ASSETS.fetch(request);
       }
       if (path.startsWith("/api/")) {
         const response = await dashboardAPI(request, env);
@@ -118,8 +118,11 @@ export default {
         return new Response(response.body, { status: response.status, headers });
       }
       return await maven(request, env, path, ctx);
-    } catch {
-      return new Response("Repository request failed", { status: 500, headers: { "Cache-Control": "no-store" } });
+    } catch (error) {
+      const id = crypto.randomUUID().slice(0, 8);
+      const message = "Repository request failed (" + id + ")";
+      console.error(message, error);
+      return new Response(message, { status: 500, headers: { "Cache-Control": "no-store" } });
     }
   },
   scheduled(event, env, ctx) {
