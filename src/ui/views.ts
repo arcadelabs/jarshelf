@@ -1,0 +1,165 @@
+import { escapeMarkup as esc } from "../text";
+import { api, assetPath, hash, query } from "./client";
+import { button, copy, date, empty, field, form, number, panel, size, title } from "./components";
+
+export type Viewer = { name: string | null; admin: boolean };
+export type Repo = {
+  name: string; public: boolean; policy: string; kind: "hosted" | "proxy" | "group";
+  bytes: number; members: string[]; upstream_url?: string; upstream_secret?: string;
+  allow_groups?: string; block_groups?: string; metadata_ttl?: number; negative_ttl?: number; cache_limit?: number;
+};
+export type TokenRow = {
+  name: string; admin: number; expires_at: number | null; revoked_at: number | null;
+  last_used_at: number | null; grants: { repo: string; path_prefix: string; access: string }[];
+};
+
+export const artifactHref = (repo: string, path: string) => hash("artifact", repo, path);
+
+function tiles(repos: Repo[]) {
+  return repos.length ? `<div class="tiles">${repos.map((repo) => `
+<a class="tile shell rv" href="${hash("browse", repo.name)}">
+<div class="core"><span class="tile-name">${esc(repo.name)}</span><span class="pill">${esc(repo.kind)}</span>
+<div class="row2"><span>${repo.public ? "Public" : "Private"}</span><span>${esc(size(repo.bytes))}</span></div></div></a>`).join("")}</div>` :
+    empty("No repositories to show.");
+}
+
+export async function overviewView() {
+  const data = await api<{
+    artifacts: number; used: number; cap: number; storageTotal: boolean; repos: Repo[];
+    recent: { repo: string; artifact_path: string; version: string; uploader: string | null; uploaded_at: number }[];
+  }>("overview");
+  const percent = data.cap > 0 ? Math.min(100, Math.floor(data.used / data.cap * 100)) : 0;
+  const status = `<div class="stats">
+<div class="st"><div class="lab">Repositories</div><div class="v num" data-count="${data.repos.length}">${number(data.repos.length)}</div></div>
+<div class="st"><div class="lab">${data.storageTotal ? "Storage used" : "Public storage"}</div><div class="v num">${esc(size(data.used))}</div>
+<progress value="${percent}" max="100" aria-label="Storage used"></progress><div class="k">of ${esc(size(data.cap))}</div></div></div>`;
+  const recent = data.recent.length ? `<div class="log">${data.recent.map((entry) => `
+<div class="l wide"><span class="t">${esc(new Date(entry.uploaded_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span>
+<span class="k">${esc(entry.repo)}</span><span class="s"><a class="linkid" href="${artifactHref(entry.repo, entry.artifact_path)}">${esc(entry.artifact_path.split("/").at(-1)!)}</a> ${esc(entry.version)} ${entry.uploader ? `· ${esc(entry.uploader)}` : ""}</span></div>`).join("")}</div>` :
+      empty("No deploys yet.");
+  return `<div class="hero rv"><div>${title("Overview")}<div class="huge num" data-count="${data.artifacts}">${number(data.artifacts)}</div>
+<div class="lab card-title">${data.artifacts === 1 ? "Indexed artifact" : "Indexed artifacts"}</div></div>${status}</div>
+<div class="bento">${panel("Repositories", tiles(data.repos), "c7")}${panel("Recent deploys", recent, "c5")}</div>`;
+}
+
+export async function browseView(repo: string | undefined, path: string) {
+  const { repos } = await api<{ repos: Repo[] }>("repositories");
+  if (!repo) return title("Browse") + tiles(repos);
+  const selected = repos.find((item) => item.name === repo);
+  const breadcrumb = `<nav class="crumb breadcrumbs" aria-label="Repository path"><a href="#/browse">Browse</a><span>/</span>
+<a href="${hash("browse", repo)}">${esc(repo)}</a>${path.split("/").filter(Boolean).map((part, index, all) =>
+    `<span>/</span><a href="${hash("browse", repo, all.slice(0, index + 1).join("/"))}">${esc(part)}</a>`).join("")}</nav>`;
+  if (selected?.kind === "group") {
+    return breadcrumb + title(repo) + tiles(repos.filter((item) => selected.members.includes(item.name)));
+  }
+  const page = await browseFiles(repo, path);
+  const name = path.split("/").at(-1) || repo;
+  return breadcrumb + title(name) + `<div class="bento">${panel("Files", `<div data-file-table>${page}</div>`)}</div>`;
+}
+
+export async function browseFiles(repo: string, path: string, cursor = "") {
+  const data = await api<{ folders: string[]; files: { name: string; size: number; uploaded: number }[]; next: string | null }>(
+    "browse?" + query({ repo, path, cursor }),
+  );
+  const child = (name: string) => [path, name].filter(Boolean).join("/");
+  const folders = data.folders.map((name) => `<tr><td><a class="click-name linkid" href="${hash("browse", repo, child(name))}">${esc(name)}/</a></td>
+<td class="r">Folder</td><td class="r hm"></td></tr>`);
+  const files = data.files.map((file) => `<tr><td><button class="click-name linkid" data-action="file" data-repo="${esc(repo)}" data-path="${esc(child(file.name))}">${esc(file.name)}</button></td>
+<td class="r num">${esc(size(file.size))}</td><td class="r hm">${esc(date(file.uploaded))}</td></tr>`);
+  return folders.length || files.length ?
+    `<table class="tbl dev-tbl"><thead><tr><th class="wide-col" scope="col">Name</th><th class="r" scope="col">Size</th><th class="r hm" scope="col">Uploaded</th></tr></thead><tbody>${folders.concat(files).join("")}</tbody></table>
+${data.next ? `<button class="expand" data-action="browse-more" data-repo="${esc(repo)}" data-path="${esc(path)}" data-cursor="${esc(data.next)}">Next page</button>` : ""}` :
+    empty("No files in this folder.");
+}
+
+export async function fileView(repo: string, path: string) {
+  const data = await api<{ size: number; at: number; uploader: string | null; checksums: Record<string, string> }>(
+    "file?" + query({ repo, path }),
+  );
+  const url = location.origin + "/" + assetPath(repo + "/" + path);
+  return `<div class="stack">
+<dl class="details"><dt>Size</dt><dd>${esc(size(data.size))}</dd><dt>Uploaded</dt><dd>${esc(date(data.at))}</dd>
+<dt>Uploader</dt><dd>${esc(data.uploader ?? "Unavailable")}</dd></dl>
+<div class="wrap"><a class="mini" href="${esc(url)}">Download</a>${copy(url, "Copy URL")}</div>
+<h3 class="section-h">Checksums</h3>
+<dl class="details">${Object.entries(data.checksums).map(([label, value]) =>
+    `<dt>${esc(label)}</dt><dd><code>${esc(value)}</code></dd>`).join("")}</dl></div>`;
+}
+
+export async function artifactView(repo: string, path: string, chosen: string | null) {
+  const data = await api<{
+    versions: { version: string; deployed_at: number }[]; canManage: boolean; public: boolean;
+  }>("artifact?" + query({ repo, path }));
+  const group = path.split("/");
+  const artifact = group.pop()!;
+  const groupId = group.join(".");
+  const selected = data.versions.find((row) => row.version === chosen)?.version ?? data.versions[0].version;
+  const display = (label: string, text: string) =>
+    `<div class="stack"><div class="wrap split"><h3 class="section-h">${label}</h3>${copy(text)}</div><pre class="raw">${esc(text)}</pre></div>`;
+  const snippets = [
+    display("Maven", `<dependency>\n  <groupId>${groupId}</groupId>\n  <artifactId>${artifact}</artifactId>\n  <version>${selected}</version>\n</dependency>`),
+    display("Gradle Kotlin", `implementation("${groupId}:${artifact}:${selected}")`),
+    display("Gradle Groovy", `implementation '${groupId}:${artifact}:${selected}'`),
+    display("sbt", `libraryDependencies += "${groupId}" % "${artifact}" % "${selected}"`),
+  ].join("");
+  const badge = location.origin + "/api/badge/latest/" + assetPath(repo + "/" + path);
+  const versions = `<table class="tbl"><thead><tr><th scope="col">Version</th><th scope="col">Deployed</th><th scope="col" class="r">Actions</th></tr></thead>
+<tbody>${data.versions.map((row) => `<tr><td><a class="click-name linkid" href="${artifactHref(repo, path)}?v=${encodeURIComponent(row.version)}"${row.version === selected ? ' aria-current="true"' : ""}>${esc(row.version)}</a></td>
+<td>${esc(date(row.deployed_at))}</td><td class="r"><a class="mini" href="${hash("browse", repo, path + "/" + row.version)}">Files</a>
+${data.canManage ? `<button class="mini danger" data-action="delete-version" data-repo="${esc(repo)}" data-path="${esc(path)}" data-version="${esc(row.version)}">Delete<span class="sr"> ${esc(row.version)}</span></button>` : ""}</td></tr>`).join("")}</tbody></table>`;
+  return `<nav class="crumb" aria-label="Repository path"><a href="#/browse">Browse</a><span>/</span><a href="${hash("browse", repo)}">${esc(repo)}</a></nav>
+${title(artifact)}<p class="lede">${esc(groupId)}</p>
+<div class="bento">${panel("Versions", versions, "c7")}
+${panel("Use " + selected, `<div class="stack">${snippets}${data.public ? `<div class="wrap"><img class="badge" src="${esc(badge)}" alt="Latest public version" width="102" height="20">${copy(`![Latest version](${badge})`, "Copy badge")}</div>` : ""}</div>`, "c5")}</div>`;
+}
+
+export async function repositoriesView(viewer: Viewer) {
+  const { repos } = await api<{ repos: Repo[] }>("repositories");
+  const items = repos.map((repo) => `<tr><td><a class="click-name linkid" href="${hash("browse", repo.name)}">${esc(repo.name)}</a></td>
+<td>${esc(repo.kind)}</td><td>${repo.public ? "Public" : "Private"}</td>
+<td class="r">${viewer.admin ? `<button class="mini" data-action="edit-repo" data-repo="${esc(repo.name)}">Edit<span class="sr"> ${esc(repo.name)}</span></button>` : ""}</td></tr>`);
+  return title("Repositories") + `<div class="bento">${panel("Repositories",
+    items.length ? `<table class="tbl"><thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Visibility</th><th scope="col" class="r">Actions</th></tr></thead><tbody>${items.join("")}</tbody></table>` :
+      empty("No repositories to show."), "c12", viewer.admin ? '<button class="mini" data-action="edit-repo">New repository</button>' : "")}</div>`;
+}
+
+export async function tokensView(viewer: Viewer) {
+  if (!viewer.admin) return title("Tokens") + restricted(viewer);
+  const { tokens } = await api<{ tokens: TokenRow[] }>("tokens");
+  const rows = tokens.map((token) => `<tr><td>${esc(token.name)}</td><td>${token.revoked_at ? "Revoked" : token.admin ? "Admin" : esc(number(token.grants.length) + " grants")}</td>
+<td class="hm">${token.last_used_at ? esc(date(token.last_used_at)) : "Never"}</td>
+<td class="r">${token.revoked_at ? "" : `<button class="mini" data-action="edit-token" data-token="${esc(token.name)}">Edit<span class="sr"> ${esc(token.name)}</span></button>
+${token.name === viewer.name ? "" : `<button class="mini danger" data-action="revoke-token" data-token="${esc(token.name)}">Revoke<span class="sr"> ${esc(token.name)}</span></button>`}`}</td></tr>`).join("");
+  return title("Tokens") + `<div class="bento">${panel("Access tokens", `<table class="tbl dev-tbl"><thead><tr><th scope="col">Name</th><th scope="col">Access</th><th class="hm" scope="col">Last used</th><th scope="col" class="r">Actions</th></tr></thead><tbody>${rows}</tbody></table>`,
+    "c12", '<button class="mini" data-action="edit-token">New token</button>')}</div>`;
+}
+
+export async function settingsView(viewer: Viewer) {
+  if (!viewer.admin) return title("Settings") + restricted(viewer);
+  const data = await api<{
+    settings: Record<string, string>; discord: boolean;
+    audit: { action: string; at: number; actor: string | null; target: string | null }[];
+  }>("settings");
+  const settings = form("settings",
+    field("Storage cap in bytes", "storage_limit", data.settings.storage_limit, 'type="number" min="1" required') +
+    field("Snapshot builds to keep", "snapshot_builds", data.settings.snapshot_builds, 'type="number" min="1" max="100" required') +
+    field("Snapshot age in days", "snapshot_days", data.settings.snapshot_days, 'type="number" min="1" max="3650" required'),
+  "Save settings");
+  const discord = `<div class="stack"><p class="lede">${data.discord ? "Webhook is configured." : "Set DISCORD_WEBHOOK_URL to enable notifications."}</p>
+${data.discord ? button("Send test message", "discord") : ""}</div>`;
+  const audit = data.audit.map((entry) => `<div class="l wide"><span class="t">${esc(date(entry.at))}</span>
+<span class="k">${esc(entry.action)}</span><span class="s">${esc(entry.actor ?? "")} ${esc(entry.target ?? "")}</span></div>`).join("");
+  return title("Settings") + `<div class="bento">${panel("Limits and retention", settings, "c5")}${panel("Discord", discord, "c7")}
+${panel("Audit log", audit ? `<div class="log">${audit}</div>` : empty("No entries yet."))}</div>`;
+}
+
+function restricted(viewer: Viewer) {
+  return viewer.name ? empty("An administrator token is required.") :
+    '<p class="lede"><a href="#/login">Sign in</a> with an administrator token.</p>';
+}
+
+export function loginView() {
+  return `<div class="gate"><h1 class="setup-title">Sign<br>in</h1><p class="lede">Use a token with manage or administrator access.</p>
+${form("login", field("Access token", "token", "", 'type="password" required autocomplete="current-password" placeholder="name:token"'), "Sign in")}
+<div class="stripe" aria-hidden="true"></div></div>`;
+}
