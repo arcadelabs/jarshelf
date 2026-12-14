@@ -113,3 +113,11 @@ export async function permits(env: Env, token: Token, repo: string, path: string
     (!write || access !== "read") && (!prefix || path === prefix || path.startsWith(prefix + "/")),
   );
 }
+
+export async function canManage(env: Env, user: Token, repo: string, path: string) {
+  if (user.admin) return true;
+  const { results } = await env.DB.prepare(`SELECT path_prefix FROM permissions
+    WHERE token = ? AND repo = ? AND access = 'manage'`)
+    .bind(user.name, repo).all<{ path_prefix: string }>();
+  return results.some(({ path_prefix: prefix }) => !prefix || path === prefix || path.startsWith(prefix + "/"));
+}

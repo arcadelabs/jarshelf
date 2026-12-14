@@ -1,5 +1,5 @@
 import { statsFor } from "../repo/statistics";
-import { hex, permits } from "../auth/token";
+import { canManage, hex, permits } from "../auth/token";
 import type { Token } from "../auth/token";
 import { apiPageSize, checksumTextLimit, directoryPageSize, storageLimit } from "../config";
 import { escapeMarkup } from "../text";
@@ -8,14 +8,6 @@ import { sortVersions } from "../maven/version";
 import type { ProxyRepo } from "../repo/proxy";
 
 type Target = NonNullable<ReturnType<typeof repoPath>>;
-
-export async function canManage(env: Env, user: Token, repo: string, path: string) {
-  if (user.admin) return true;
-  const { results } = await env.DB.prepare(`SELECT path_prefix FROM permissions
-    WHERE token = ? AND repo = ? AND access = 'manage'`)
-    .bind(user.name, repo).all<{ path_prefix: string }>();
-  return results.some(({ path_prefix: prefix }) => !prefix || path === prefix || path.startsWith(prefix + "/"));
-}
 
 const visibleRepo = "(r.public = 1 OR ? = 1 OR EXISTS (SELECT 1 FROM permissions p WHERE p.repo = r.name AND p.token = ?))";
 

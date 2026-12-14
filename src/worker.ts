@@ -3,7 +3,7 @@ import { restPage } from "./repo/demo";
 import { dashboardAPI } from "./api/dashboard";
 import { serviceWorker, shell } from "./api/shell";
 import { setup } from "./api/setup";
-import { authenticate, permits } from "./auth/token";
+import { authenticate, canManage, permits } from "./auth/token";
 import { project, sandboxUploadLimit, uploadLimit } from "./config";
 import { checksumSuffix, coordinates, repoPath } from "./maven/path";
 import type { Token } from "./auth/token";
@@ -55,7 +55,9 @@ async function maven(request: Request, env: Env, path: string, ctx: ExecutionCon
   if (!reading || !repo.public && env.DEMO_MODE !== "true" || request.headers.has("Authorization")) {
     const token = await authenticate(request, env);
     if (token instanceof Response) return token;
-    if (!await permits(env, token, repo.name, item, !reading)) {
+    const allowed = deleting ? await canManage(env, token, repo.name, item)
+      : await permits(env, token, repo.name, item, !reading);
+    if (!allowed) {
       return new Response("Access denied", { status: 403, headers: { "Cache-Control": "no-store" } });
     }
     user = token;

@@ -15,7 +15,10 @@ function request(path, method = "GET", body, headers = {}) {
 }
 
 beforeAll(async () => {
-  worker = await localWorker();
+  const hash = createHash("sha256").update("w".repeat(43)).digest("hex");
+  worker = await localWorker({ seed: `
+    INSERT INTO tokens (name, secret_hash, admin, created_at) VALUES ('writer', '${hash}', 0, 0), ('manager', '${hash}', 0, 0);
+    INSERT INTO permissions VALUES ('writer', 'releases', '', 'write'), ('manager', 'releases', 'dev/example/delete', 'manage');` });
   const create = () => request("/setup", "POST", new URLSearchParams({ secret: "local-tests-fake-setup-secret" }));
   const responses = await Promise.all([create(), create()]);
   expect(responses.map((response) => response.status).sort()).toEqual([201, 404]);
@@ -120,4 +123,12 @@ test("counts authentication failures and blocks repeated attempts", async () => 
   }
   // A prior auth test can account for one failure on the same Miniflare IP.
   throw new Error("Expected the authentication failure budget to be exhausted");
+});
+
+test("Maven DELETE needs a manage grant", async () => {
+  const key = "/releases/dev/example/delete/1.0/delete-1.0.jar";
+  const login = (name) => ({ Authorization: "Bearer " + name + ":" + "w".repeat(43) });
+  expect((await request(key, "PUT", "fixture", login("writer"))).status).toBe(201);
+  expect((await request(key, "DELETE", undefined, login("writer"))).status).toBe(403);
+  expect((await request(key, "DELETE", undefined, login("manager"))).status).toBe(204);
 });
