@@ -134,7 +134,7 @@ async function render(quiet = false, moveFocus = false) {
       case "repositories": html = await repositoriesView(viewer); break;
       case "tokens": html = await tokensView(viewer); break;
       case "settings": html = await settingsView(viewer); break;
-      case "login": html = loginView(); break;
+      case "login": html = await loginView(Boolean(document.querySelector(".demo-banner"))); break;
       default: html = title("Page not found") + '<a class="mini" href="#/">Overview</a>';
     }
     if (id !== renderID) return;
@@ -213,6 +213,7 @@ async function act(el: HTMLElement) {
       sheetBody.querySelector<HTMLButtonElement>('[data-action="add-grant"]')?.focus();
       return;
     }
+    case "rebuild": return confirmAction("Rebuild metadata", "Regenerate Maven metadata from indexed versions.", "version/rebuild", { repo: repo!, artifact: path! });
     case "file": return openSheet(path!.split("/").at(-1)!, await fileView(repo!, path!));
     case "browse-more": {
       const html = await browseFiles(repo!, path!, el.dataset.cursor ?? "");

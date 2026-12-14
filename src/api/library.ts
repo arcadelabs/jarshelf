@@ -1,3 +1,4 @@
+import { statsFor } from "../repo/statistics";
 import { hex, permits } from "../auth/token";
 import type { Token } from "../auth/token";
 import { apiPageSize, checksumTextLimit, directoryPageSize, storageLimit } from "../config";
@@ -21,7 +22,8 @@ const visibleRepo = "(r.public = 1 OR ? = 1 OR EXISTS (SELECT 1 FROM permissions
 export async function repositories(env: Env, user: Token | null) {
   const { results } = await env.DB.prepare(`SELECT r.*, COALESCE(usage.bytes, 0) AS bytes
     FROM repos r LEFT JOIN (SELECT repo, SUM(size) AS bytes FROM files GROUP BY repo) usage ON usage.repo = r.name
-    WHERE ${visibleRepo} ORDER BY r.name`).bind(user?.admin ?? 0, user?.name ?? null).all<ProxyRepo & { bytes: number }>();
+    WHERE (${visibleRepo} OR ? = 1) AND (? = 0 OR r.kind <> 'proxy') ORDER BY r.name`).bind(user?.admin ?? 0, user?.name ?? null, Number(env.DEMO_MODE === "true"), Number(env.DEMO_MODE === "true"))
+    .all<ProxyRepo & { bytes: number }>();
   const { results: groups } = await env.DB.prepare("SELECT repo, member FROM group_members ORDER BY position")
     .all<{ repo: string; member: string }>();
   const names = new Set(results.map(({ name }) => name));
@@ -71,9 +73,9 @@ export async function search(env: Env, user: Token | null, query: string) {
 
 export async function library(env: Env, user: Token | null, url: URL, route: string, target: Target) {
   const repo = await env.DB.prepare("SELECT * FROM repos WHERE name = ?").bind(target.repo).first<ProxyRepo>();
-  if (!repo) return new Response("Repository not found", { status: 404 });
+  if (!repo || (env.DEMO_MODE === "true" && repo.kind === "proxy")) return new Response("Repository not found", { status: 404 });
   const path = target.item.join("/");
-  const allowed = repo.public || (user && await permits(env, user, repo.name, path, false));
+  const allowed = repo.public || env.DEMO_MODE === "true" || (user && await permits(env, user, repo.name, path, false));
   if (!allowed) return new Response("Access denied", { status: user ? 403 : 401 });
   if (route === "browse") {
     const prefix = target.key + "/";
@@ -113,6 +115,7 @@ export async function library(env: Env, user: Token | null, url: URL, route: str
   const versions = sortVersions(results).reverse();
   if (versions.length === 0) return new Response("Artifact not found", { status: 404 });
   return Response.json({
+    stats: await statsFor(env, target.repo, path), admin: Boolean(user?.admin),
     repo: target.repo, artifact: path, versions, public: Boolean(repo.public), canManage: Boolean(user && await canManage(env, user, target.repo, path)),
   });
 }

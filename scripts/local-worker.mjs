@@ -4,12 +4,15 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { wrangler } from "./wrangler.mjs";
 
-export async function localWorker({ entrypoint, seed } = {}) {
+export async function localWorker({ entrypoint, seed, environment, variables } = {}) {
   const parent = resolve(".wrangler");
   await mkdir(parent, { recursive: true });
   const state = await mkdtemp(resolve(parent, "test-"));
+  const envArgs = environment ? ["--env", environment] : [];
+  const localVars = Object.entries(variables ?? {}).flatMap(([name, value]) => ["--var", name + ":" + value]);
   const localEnv = {
     ...process.env,
+    ...variables,
     CI: "1",
     TMPDIR: state,
     TMP: state,
@@ -31,15 +34,15 @@ export async function localWorker({ entrypoint, seed } = {}) {
 
   try {
     execFileSync(process.execPath, [
-      wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", state,
+      wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", state, ...envArgs,
     ], { env: localEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 });
     if (seed) {
       execFileSync(process.execPath, [
-        wrangler, "d1", "execute", "DB", "--command", seed, "--local", "--persist-to", state,
+        wrangler, "d1", "execute", "DB", "--command", seed, "--local", "--persist-to", state, ...envArgs,
       ], { env: localEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 });
     }
     child = spawn(process.execPath, [
-      wrangler, "dev", ...(entrypoint ? [entrypoint] : []), "--local", "--port", "0", "--ip", "127.0.0.1", "--inspector-port", "0", "--persist-to", state,
+      wrangler, "dev", ...(entrypoint ? [entrypoint] : []), "--local", "--port", "0", "--ip", "127.0.0.1", "--inspector-port", "0", "--persist-to", state, ...envArgs, ...localVars,
     ], { env: localEnv, stdio: ["ignore", "pipe", "pipe"] });
     const url = await new Promise((ready, fail) => {
       let output = "";

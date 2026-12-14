@@ -7,6 +7,7 @@ export type Repo = {
   name: string; public: boolean; policy: string; kind: "hosted" | "proxy" | "group";
   bytes: number; members: string[]; upstream_url?: string; upstream_secret?: string;
   allow_groups?: string; block_groups?: string; metadata_ttl?: number; negative_ttl?: number; cache_limit?: number;
+  keep_builds?: number; snapshot_age?: number; notify?: number; notify_snapshots?: number;
 };
 export type TokenRow = {
   name: string; admin: number; expires_at: number | null; revoked_at: number | null;
@@ -88,7 +89,8 @@ export async function fileView(repo: string, path: string) {
 
 export async function artifactView(repo: string, path: string, chosen: string | null) {
   const data = await api<{
-    versions: { version: string; deployed_at: number }[]; canManage: boolean; public: boolean;
+    versions: { version: string; deployed_at: number }[]; canManage: boolean; public: boolean; admin: boolean;
+    stats: { totals: Record<string, number>; daily: number[] };
   }>("artifact?" + query({ repo, path }));
   const group = path.split("/");
   const artifact = group.pop()!;
@@ -103,14 +105,23 @@ export async function artifactView(repo: string, path: string, chosen: string | 
     display("sbt", `libraryDependencies += "${groupId}" % "${artifact}" % "${selected}"`),
   ].join("");
   const badge = location.origin + "/api/badge/latest/" + assetPath(repo + "/" + path);
-  const versions = `<table class="tbl"><thead><tr><th scope="col">Version</th><th scope="col">Deployed</th><th scope="col" class="r">Actions</th></tr></thead>
+  const versions = `<table class="tbl"><thead><tr><th scope="col">Version</th><th scope="col">Downloads</th><th scope="col" class="r">Actions</th></tr></thead>
 <tbody>${data.versions.map((row) => `<tr><td><a class="click-name linkid" href="${artifactHref(repo, path)}?v=${encodeURIComponent(row.version)}"${row.version === selected ? ' aria-current="true"' : ""}>${esc(row.version)}</a></td>
-<td>${esc(date(row.deployed_at))}</td><td class="r"><a class="mini" href="${hash("browse", repo, path + "/" + row.version)}">Files</a>
+<td>${number(data.stats.totals[row.version] ?? 0)}</td><td class="r"><a class="mini" href="${hash("browse", repo, path + "/" + row.version)}">Files</a>
 ${data.canManage ? `<button class="mini danger" data-action="delete-version" data-repo="${esc(repo)}" data-path="${esc(path)}" data-version="${esc(row.version)}">Delete<span class="sr"> ${esc(row.version)}</span></button>` : ""}</td></tr>`).join("")}</tbody></table>`;
   return `<nav class="crumb" aria-label="Repository path"><a href="#/browse">Browse</a><span>/</span><a href="${hash("browse", repo)}">${esc(repo)}</a></nav>
 ${title(artifact)}<p class="lede">${esc(groupId)}</p>
-<div class="bento">${panel("Versions", versions, "c7")}
+<div class="bento">${panel("Versions", versions, "c7", data.admin ? `<button class="mini" data-action="rebuild" data-repo="${esc(repo)}" data-path="${esc(path)}">Rebuild metadata</button>` : "")}
+${panel("Downloads · 30 days", sparkline(data.stats.daily), "c7")}
 ${panel("Use " + selected, `<div class="stack">${snippets}${data.public ? `<div class="wrap"><img class="badge" src="${esc(badge)}" alt="Latest public version" width="102" height="20">${copy(`![Latest version](${badge})`, "Copy badge")}</div>` : ""}</div>`, "c5")}</div>`;
+}
+
+function sparkline(daily: number[]) {
+  const maximum = daily.reduce((top, value) => Math.max(top, value), 1);
+  const points = daily.map((value, i) => (i * 10) + "," + (42 - value / maximum * 36)).join(" ");
+  const total = daily.reduce((sum, value) => sum + value, 0);
+  return `<p class="section-h num">${number(total)}</p>
+<svg class="chart" viewBox="0 0 290 48" role="img" aria-label="${number(total)} downloads in the last 30 days"><polyline points="${points}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
 export async function repositoriesView(viewer: Viewer) {
@@ -158,8 +169,10 @@ function restricted(viewer: Viewer) {
     '<p class="lede"><a href="#/login">Sign in</a> with an administrator token.</p>';
 }
 
-export function loginView() {
+export async function loginView(demo: boolean) {
+  const hint = demo ? await api<{ token: string }>("demo") : null;
   return `<div class="gate"><h1 class="setup-title">Sign<br>in</h1><p class="lede">Use a token with manage or administrator access.</p>
+${hint ? `<div class="stack"><p class="lede">Publish to the sandbox with this token.</p><pre class="raw tok">${esc(hint.token)}</pre>${copy(hint.token, "Copy sandbox token")}</div>` : ""}
 ${form("login", field("Access token", "token", "", 'type="password" required autocomplete="current-password" placeholder="name:token"'), "Sign in")}
 <div class="stripe" aria-hidden="true"></div></div>`;
 }

@@ -63,7 +63,12 @@ ${field("Cache limit in bytes", "cap", existing?.cache_limit ? String(existing.c
   const group = `<div class="form" data-kind="group"${existing?.kind !== "group" ? " hidden" : ""}>
 ${textarea("Members in lookup order, one per line", "members", existing?.members.join("\n") ?? "")}
 <p class="hint">Available: ${esc(members)}</p></div>`;
-  return form(existing ? "repositories/update" : "repositories/create", name + type + policy + visibility + proxy + group,
+  const hosted = `<div class="form" data-kind="hosted"${existing && existing.kind !== "hosted" ? " hidden" : ""}>
+${field("Snapshot builds to keep", "keep-builds", existing?.keep_builds ? String(existing.keep_builds) : "", 'type="number" min="1" max="100" placeholder="Use default"')}
+${field("Snapshot age in days", "snapshot-age", existing?.snapshot_age ? String(existing.snapshot_age) : "", 'type="number" min="1" max="3650" placeholder="Use default"')}
+<label><input type="checkbox" name="notify"${existing?.notify === 0 ? "" : " checked"}> Deploy notifications</label>
+<label><input type="checkbox" name="notify-snapshots"${existing?.notify_snapshots ? " checked" : ""}> Notify on snapshots</label></div>`;
+  return form(existing ? "repositories/update" : "repositories/create", name + type + policy + visibility + hosted + proxy + group,
     existing ? "Save repository" : "Create repository");
 }
 
@@ -75,6 +80,8 @@ export function repositoryInput(fields: FormData) {
     name: fields.get("name"), kind: fields.get("kind"), policy: fields.get("policy"),
     public: fields.get("visibility") === "public", upstream_url: value("upstream"), upstream_secret: value("secret") || null,
     allow_groups: lines("allow"), block_groups: lines("block"), cache_limit: numeric("cap"),
+    keep_builds: numeric("keep-builds"), snapshot_age: numeric("snapshot-age"),
+    notify: fields.has("notify"), notify_snapshots: fields.has("notify-snapshots"),
     metadata_ttl: numeric("metadata-ttl", 60_000), negative_ttl: numeric("negative-ttl", 60_000), members: lines("members"),
   };
 }

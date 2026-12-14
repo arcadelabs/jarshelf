@@ -3,51 +3,154 @@
   "name": "jarshelf",
   "main": "src/worker.ts",
   "compatibility_date": "2026-10-01",
-  "build": { "command": "npm run build", "watch_dir": ["src/ui"] },
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
-  "r2_buckets": [{ "binding": "STORAGE" }],
-  "d1_databases": [{ "binding": "DB", "database_name": "jarshelf" }],
+  "build": {
+    "command": "npm run build",
+    "watch_dir": [
+      "src/ui"
+    ]
+  },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": false
+  },
+  "r2_buckets": [
+    {
+      "binding": "STORAGE"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "jarshelf"
+    }
+  ],
   "durable_objects": {
     "bindings": [
-      { "name": "ARTIFACTS", "class_name": "ArtifactCoordinator" },
-      { "name": "COUNTERS", "class_name": "Counters" }
+      {
+        "name": "ARTIFACTS",
+        "class_name": "ArtifactCoordinator"
+      },
+      {
+        "name": "COUNTERS",
+        "class_name": "Counters"
+      }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["ArtifactCoordinator", "Counters"] }
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "ArtifactCoordinator",
+        "Counters"
+      ]
+    }
   ],
-  "secrets": { "required": ["SETUP_SECRET", "SESSION_SECRET"] },
+  "secrets": {
+    "required": [
+      "SETUP_SECRET",
+      "SESSION_SECRET"
+    ]
+  },
   "env": {
     "production": {
       "name": "jarshelf-production",
-      "routes": [{ "pattern": "repo.arcadelabs.in", "custom_domain": true }],
+      "routes": [
+        {
+          "pattern": "repo.arcadelabs.in",
+          "custom_domain": true
+        }
+      ],
       "workers_dev": false,
       "preview_urls": false,
-      "r2_buckets": [{ "binding": "STORAGE" }],
-      "d1_databases": [{ "binding": "DB", "database_name": "jarshelf-production" }],
+      "r2_buckets": [
+        {
+          "binding": "STORAGE"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "jarshelf-production"
+        }
+      ],
       "durable_objects": {
         "bindings": [
-          { "name": "ARTIFACTS", "class_name": "ArtifactCoordinator" },
-          { "name": "COUNTERS", "class_name": "Counters" }
+          {
+            "name": "ARTIFACTS",
+            "class_name": "ArtifactCoordinator"
+          },
+          {
+            "name": "COUNTERS",
+            "class_name": "Counters"
+          }
         ]
       },
-      "secrets": { "required": ["SETUP_SECRET", "SESSION_SECRET"] }
+      "secrets": {
+        "required": [
+          "SETUP_SECRET",
+          "SESSION_SECRET"
+        ]
+      },
+      "triggers": {
+        "crons": [
+          "0 * * * *"
+        ]
+      }
     },
     "demo": {
       "name": "jarshelf-demo",
-      "routes": [{ "pattern": "jarshelf.arcadelabs.in", "custom_domain": true }],
+      "routes": [
+        {
+          "pattern": "jarshelf.arcadelabs.in",
+          "custom_domain": true
+        }
+      ],
       "workers_dev": false,
       "preview_urls": false,
-      "vars": { "DEMO_MODE": "true" },
-      "r2_buckets": [{ "binding": "STORAGE" }],
-      "d1_databases": [{ "binding": "DB", "database_name": "jarshelf-demo" }],
+      "vars": {
+        "DEMO_MODE": "true"
+      },
+      "r2_buckets": [
+        {
+          "binding": "STORAGE"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "jarshelf-demo"
+        }
+      ],
       "durable_objects": {
         "bindings": [
-          { "name": "ARTIFACTS", "class_name": "ArtifactCoordinator" },
-          { "name": "COUNTERS", "class_name": "Counters" }
+          {
+            "name": "ARTIFACTS",
+            "class_name": "ArtifactCoordinator"
+          },
+          {
+            "name": "COUNTERS",
+            "class_name": "Counters"
+          }
         ]
       },
-      "secrets": { "required": ["SETUP_SECRET", "SESSION_SECRET"] }
+      "secrets": {
+        "required": [
+          "SETUP_SECRET",
+          "SESSION_SECRET",
+          "DEMO_SANDBOX_TOKEN"
+        ]
+      },
+      "triggers": {
+        "crons": [
+          "0 * * * *"
+        ]
+      }
     }
+  },
+  "triggers": {
+    "crons": [
+      "0 * * * *"
+    ]
   }
 }

@@ -34,7 +34,7 @@ export async function putSettings(env: Env, actor: string, data: Record<string, 
   return new Response(null, { status: 204 });
 }
 
-function discordURL(env: Env) {
+export function discordURL(env: Env) {
   const raw = (env as Env & { DISCORD_WEBHOOK_URL?: string }).DISCORD_WEBHOOK_URL;
   if (!raw) return;
   try {

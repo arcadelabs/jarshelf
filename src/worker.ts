@@ -1,8 +1,10 @@
+import { hourly } from "./repo/cron";
+import { restPage } from "./repo/demo";
 import { dashboardAPI } from "./api/dashboard";
 import { serviceWorker, shell } from "./api/shell";
 import { setup } from "./api/setup";
 import { authenticate, permits } from "./auth/token";
-import { project } from "./config";
+import { project, sandboxUploadLimit, uploadLimit } from "./config";
 import { checksumSuffix, coordinates, repoPath } from "./maven/path";
 import type { Token } from "./auth/token";
 import type { ProxyRepo } from "./repo/proxy";
@@ -47,10 +49,10 @@ async function maven(request: Request, env: Env, path: string, ctx: ExecutionCon
 
   const repo = await env.DB.prepare("SELECT * FROM repos WHERE name = ?")
     .bind(target.repo).first<ProxyRepo>();
-  if (!repo) return new Response("Repository not found", { status: 404 });
+  if (!repo || env.DEMO_MODE === "true" && repo.kind === "proxy") return new Response("Repository not found", { status: 404 });
   const item = target.item.join("/");
   let user: Token | undefined;
-  if (!reading || !repo.public || request.headers.has("Authorization")) {
+  if (!reading || !repo.public && env.DEMO_MODE !== "true" || request.headers.has("Authorization")) {
     const token = await authenticate(request, env);
     if (token instanceof Response) return token;
     if (!await permits(env, token, repo.name, item, !reading)) {
@@ -70,15 +72,16 @@ async function maven(request: Request, env: Env, path: string, ctx: ExecutionCon
     return new Response("Version doesn't match the repository policy", { status: 400 });
   }
 
-  const headers = new Headers({ "X-Jarshelf-Actor": user!.name });
+  const headers = new Headers({ "X-Jarshelf-Actor": user!.name, "X-Jarshelf-Origin": new URL(request.url).origin });
   if (!deleting) {
-    const length = uploadSize(request);
+    const length = uploadSize(request, env.DEMO_MODE === "true" && repo.name === "sandbox" ? sandboxUploadLimit : uploadLimit);
     if (length instanceof Response) return length;
     headers.set("Content-Length", String(length));
   }
 
   const artifact = coords?.artifactPath ?? target.item.slice(0, -1).join("/");
-  return env.ARTIFACTS.getByName(target.repo + "/" + artifact).fetch(
+  const coordinator = env.DEMO_MODE === "true" && repo.name === "sandbox" ? "demo/sandbox" : target.repo + "/" + artifact;
+  return env.ARTIFACTS.getByName(coordinator).fetch(
     new Request("http://jarshelf/" + target.key, { method: request.method, body: request.body, headers }),
   );
 }
@@ -90,6 +93,12 @@ export default {
     if (!path) return new Response("Invalid path", { status: 400 });
 
     try {
+      if (env.DEMO_MODE === "true") {
+        if (!await env.COUNTERS.getByName("demo-budget").countDemo(Date.now())) return await restPage(env, request);
+        if (!await env.COUNTERS.getByName("demo-seed").seed(new URL(request.url).origin)) {
+          return new Response("The demo isn't configured", { status: 503 });
+        }
+      }
       if (path === "/api/health") return await health(request, env);
       if (path === "/setup") return await setup(request, env);
       if (path === "/" && request.method === "GET") return await shell(request, env);
@@ -108,5 +117,8 @@ export default {
     } catch {
       return new Response("Repository request failed", { status: 500, headers: { "Cache-Control": "no-store" } });
     }
+  },
+  scheduled(event, env, ctx) {
+    ctx.waitUntil(hourly(env, event.scheduledTime));
   },
 } satisfies ExportedHandler<Env>;

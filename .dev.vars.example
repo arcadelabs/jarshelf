@@ -8,3 +8,9 @@ DISCORD_WEBHOOK_URL=
 OUTBOUND_WEBHOOK_SECRET=
 # Put each upstream credential in its own Worker secret.
 # UPSTREAM_EXAMPLE=Basic <base64-encoded username:password>
+
+# Set an HTTPS endpoint for signed deploy events.
+OUTBOUND_WEBHOOK_URL=
+
+# Set a 43-character base64url token for the demo's public sandbox account.
+# DEMO_SANDBOX_TOKEN=

@@ -72,15 +72,25 @@ export async function editRepository(env: Env, actor: string, data: Record<strin
     memberNames = data.members;
   }
 
+  const keep = data.keep_builds;
+  const age = data.snapshot_age;
+  if ((keep !== null && keep !== undefined && (typeof keep !== "number" || !Number.isSafeInteger(keep) || keep < 1 || keep > 100)) ||
+    (age !== null && age !== undefined && (typeof age !== "number" || !Number.isSafeInteger(age) || age < 1 || age > 3650))) {
+    return new Response("Invalid snapshot retention", { status: 400 });
+  }
+  const notify = data.notify === undefined ? (prior?.notify ?? 1) : Number(data.notify === true);
+  const notifySnapshots = data.notify_snapshots === undefined ? (prior?.notify_snapshots ?? 0) : Number(data.notify_snapshots === true);
   const statements = [env.DB.prepare(`INSERT INTO repos
-    (name, kind, policy, public, upstream_url, upstream_secret, allow_groups, block_groups, metadata_ttl, negative_ttl, cache_limit)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (name, kind, policy, public, upstream_url, upstream_secret, allow_groups, block_groups, metadata_ttl, negative_ttl, cache_limit,
+      keep_builds, snapshot_age, notify, notify_snapshots)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(name) DO UPDATE SET policy = excluded.policy, public = excluded.public,
     upstream_url = excluded.upstream_url, upstream_secret = excluded.upstream_secret, allow_groups = excluded.allow_groups,
     block_groups = excluded.block_groups, metadata_ttl = excluded.metadata_ttl,
-    negative_ttl = excluded.negative_ttl, cache_limit = excluded.cache_limit`)
+    negative_ttl = excluded.negative_ttl, cache_limit = excluded.cache_limit, keep_builds = excluded.keep_builds,
+    snapshot_age = excluded.snapshot_age, notify = excluded.notify, notify_snapshots = excluded.notify_snapshots`)
     .bind(name, kind, policy, Number(visible), url, secret, JSON.stringify(allow), JSON.stringify(block),
-      metadataAge, negativeAge, cap)];
+      metadataAge, negativeAge, cap, keep ?? null, age ?? null, notify, notifySnapshots)];
   if (kind === "group") {
     statements.push(env.DB.prepare("DELETE FROM group_members WHERE repo = ?").bind(name));
     statements.push(...memberNames.map((member, index) =>
