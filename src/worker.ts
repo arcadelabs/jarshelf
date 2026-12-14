@@ -46,6 +46,9 @@ async function maven(request: Request, env: Env, path: string, ctx: ExecutionCon
   if (!reading && (target.directory || target.item.length === 0)) {
     return new Response("Expected a file path", { status: 400 });
   }
+  const coords = reading ? undefined : coordinates(target.item);
+  const metadata = target.item.at(-1)?.replace(checksumSuffix, "") === "maven-metadata.xml";
+  if (!reading && !coords && !metadata) return new Response("Invalid Maven file name", { status: 400 });
 
   const repo = await env.DB.prepare("SELECT * FROM repos WHERE name = ?")
     .bind(target.repo).first<ProxyRepo>();
@@ -68,9 +71,6 @@ async function maven(request: Request, env: Env, path: string, ctx: ExecutionCon
   if (reading) return readRepository(request, env, ctx, repo, target, user);
 
   if (repo.kind !== "hosted") return new Response("Repository is read only", { status: 405 });
-  const coords = coordinates(target.item);
-  const metadata = target.item.at(-1)?.replace(checksumSuffix, "") === "maven-metadata.xml";
-  if (!coords && !metadata) return new Response("Invalid Maven file name", { status: 400 });
   if (!deleting && coords && ((repo.policy === "snapshot" && !coords.snapshot) ||
     (repo.policy === "release" && coords.snapshot))) {
     return new Response("Version doesn't match the repository policy", { status: 400 });

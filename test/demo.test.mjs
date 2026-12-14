@@ -55,6 +55,10 @@ test("Overview reports today's demo allowance and requests counted so far", asyn
   expect(after.used).toBe(before.used + 1);
 });
 
+test("the real Counters daily cap resets at UTC midnight", async () => {
+  expect(await (await get("/fixture-real-cap")).json()).toEqual([true, false, true, 1]);
+});
+
 test("demo responds with the static resting page when its counter denies a request", async () => {
   const response = await get("/fixture-cap");
   expect(response.status).toBe(429);

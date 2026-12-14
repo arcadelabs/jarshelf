@@ -10,20 +10,19 @@ export class Counters extends DurableObject<Env> {
   private windowEnds = 0;
   private blockedUntil = 0;
 
-  retryAfter() {
-    return Math.max(0, Math.ceil((this.blockedUntil - Date.now()) / 1000));
+  retryAfter(now = Date.now()) {
+    return Math.max(0, Math.ceil((this.blockedUntil - now) / 1000));
   }
 
-  failAuth() {
-    const now = Date.now();
-    if (now < this.blockedUntil) return { sample: false, retry: this.retryAfter() };
+  failAuth(now = Date.now()) {
+    if (now < this.blockedUntil) return { sample: false, retry: this.retryAfter(now) };
     if (now >= this.windowEnds) {
       this.failures = 0;
       this.windowEnds = now + authWindow;
     }
     this.failures++;
     if (this.failures >= authFailureLimit) this.blockedUntil = now + authCooldown;
-    return { sample: this.failures === 1, retry: this.retryAfter() };
+    return { sample: this.failures === 1, retry: this.retryAfter(now) };
   }
 
   reserve(bytes: number, cap: number, proxy = false) {

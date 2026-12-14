@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { request as httpRequest } from "node:http";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { localWorker } from "../scripts/local-worker.mjs";
 
@@ -16,10 +17,16 @@ function request(path, method = "GET", body, headers = {}) {
 
 beforeAll(async () => {
   const hash = createHash("sha256").update("w".repeat(43)).digest("hex");
-  worker = await localWorker({ seed: `
-    INSERT INTO tokens (name, secret_hash, admin, created_at) VALUES ('writer', '${hash}', 0, 0), ('manager', '${hash}', 0, 0), ('expired', '${hash}', 0, 0);
+  worker = await localWorker({ entrypoint: "test/fixtures/maintenance-worker.ts", seed: `
+    INSERT INTO repos (name, kind, policy, public) VALUES ('private', 'hosted', 'mixed', 0);
+    INSERT INTO tokens (name, secret_hash, admin, created_at) VALUES ('writer', '${hash}', 0, 0), ('manager', '${hash}', 0, 0), ('expired', '${hash}', 0, 0), ('revoked', '${hash}', 0, 0),
+      ('private-reader', '${hash}', 0, 0), ('private-writer', '${hash}', 0, 0), ('private-manager', '${hash}', 0, 0);
     UPDATE tokens SET expires_at = 1 WHERE name = 'expired';
-    INSERT INTO permissions VALUES ('writer', 'releases', '', 'write'), ('manager', 'releases', 'dev/example/delete', 'manage');` });
+    UPDATE tokens SET revoked_at = 1 WHERE name = 'revoked';
+    INSERT INTO permissions VALUES ('writer', 'releases', '', 'write'), ('manager', 'releases', 'dev/example/delete', 'manage'),
+      ('private-reader', 'private', '', 'read'), ('private-writer', 'private', 'dev/example/matrix', 'write'),
+      ('private-manager', 'private', 'dev/example/matrix/1.0', 'manage'),
+      ('expired', 'private', '', 'manage'), ('revoked', 'private', '', 'manage');` });
   const create = () => request("/setup", "POST", new URLSearchParams({ secret: "local-tests-fake-setup-secret" }));
   const responses = await Promise.all([create(), create()]);
   expect(responses.map((response) => response.status).sort()).toEqual([201, 404]);
@@ -110,6 +117,7 @@ test("invalid paths fail before repository lookup", async () => {
   ];
   for (const path of badPaths) expect((await request(path)).status, path).toBe(400);
   expect((await request("/releases/dev/example/", "PUT", "fixture")).status).toBe(400);
+  expect((await request("/private/invalid.jar", "PUT", "fixture", { Authorization: "" })).status).toBe(400);
 });
 
 test("Maven DELETE needs a manage grant", async () => {
@@ -152,4 +160,106 @@ test("checks a SHA1 sidecar uploaded before the jar", async () => {
   const sha1 = createHash("sha1").update(bytes).digest("hex");
   expect((await request(key + ".sha1", "PUT", sha1)).status).toBe(201);
   expect((await request(key, "PUT", bytes)).status).toBe(201);
+});
+
+function rawStatus(path, options = {}, body) {
+  return new Promise((resolve, reject) => {
+    const call = httpRequest(worker.url, { path, ...options }, (response) => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    call.once("error", reject);
+    call.end(body);
+  });
+}
+
+test("raw HTTP paths reject traversal, separators, nulls and double encoding", async () => {
+  const suffix = "/private/dev/example/boundary/1.0/boundary-1.0.jar";
+  expect((await request(suffix, "PUT", "isolated")).status).toBe(201);
+  // The local HTTP runtime removes dot segments before the Worker sees the path.
+  for (const part of ["..", "%2e%2e", "%2E%2e"]) {
+    expect(await rawStatus("/releases/" + part + suffix), part).toBe(401);
+  }
+  for (const part of ["%2f", "%2F", "%5c", "%5C", "%00", "%252e%252e", "%252f"]) {
+    expect([400, 404], part).toContain(await rawStatus("/releases/" + part + suffix));
+  }
+});
+
+test("uploads require a length, honor the storage guard and allow just one concurrent release write", async () => {
+  const key = "/releases/dev/example/guards/1.0/guards-1.0.jar";
+  expect(await rawStatus(key, { method: "PUT", headers: {
+    Authorization: authorization, "Transfer-Encoding": "chunked",
+  } }, "fixture")).toBe(411);
+
+  await request("/fixture-limit?bytes=0");
+  try {
+    expect((await request(key, "PUT", "fixture")).status).toBe(507);
+  } finally {
+    await request("/fixture-limit");
+  }
+
+  const uploads = await Promise.all([request(key, "PUT", "first"), request(key, "PUT", "second")]);
+  expect(uploads.map(({ status }) => status).sort()).toEqual([201, 409]);
+  expect(await (await request(key)).text()).toBe(uploads[0].status === 201 ? "first" : "second");
+});
+
+test("private repo and path grants enforce read, write and manage", async () => {
+  const base = "/private/dev/example/matrix/";
+  const key = base + "1.0/matrix-1.0.jar";
+  const sibling = base + "2.0/matrix-2.0.jar";
+  const outside = "/private/dev/example/other/1.0/other-1.0.jar";
+  const login = (name) => ({ Authorization: "Bearer " + name + ":" + "w".repeat(43) });
+  for (const path of [key, sibling, outside]) expect((await request(path, "PUT", "fixture")).status).toBe(201);
+  const probes = [
+    ["private-reader", "GET", outside, 200], ["private-reader", "PUT", key, 403], ["private-reader", "DELETE", key, 403],
+    ["private-writer", "GET", key, 200], ["private-writer", "GET", outside, 403], ["private-writer", "DELETE", key, 403],
+    ["private-manager", "GET", key, 200], ["private-manager", "DELETE", sibling, 403],
+    ["expired", "GET", key, 401], ["revoked", "GET", key, 401], ["writer", "GET", key, 403],
+    ["private-writer", "PUT", base + "3.0/matrix-3.0.jar", 201],
+    ["private-manager", "PUT", base + "1.0/matrix-1.0.pom", 201], ["private-manager", "DELETE", key, 204],
+  ];
+  for (const [name, method, path, status] of probes) {
+    const response = await request(path, method, method === "PUT" ? "fixture" : undefined, login(name));
+    expect(response.status, name + " " + method + " " + path).toBe(status);
+    await response.body?.cancel();
+  }
+}, 12_000);
+
+test("cache, CORS, nosniff and content-type headers match Maven file visibility", async () => {
+  const release = "/releases/dev/example/headers/1.0/headers-1.0";
+  const snapshot = "/snapshots/dev/example/headers/2.0-SNAPSHOT/headers-2.0-SNAPSHOT.jar";
+  const privateFile = release.replace("/releases/", "/private/") + ".jar";
+  const immutable = "public, max-age=31536000, immutable";
+  const mutable = "public, max-age=60";
+  const cases = [
+    [release + ".html", immutable, "application/octet-stream", "attachment"],
+    [release + ".pom", immutable, "text/xml; charset=utf-8", null],
+    [release + ".module", immutable, "application/json", null],
+    [release + ".asc", immutable, "text/plain; charset=utf-8", null],
+    [snapshot, mutable, "application/octet-stream", "attachment"],
+    [privateFile, "private, no-store", "application/octet-stream", "attachment"],
+  ];
+  for (const [key] of cases) {
+    expect((await request(key, "PUT", "fixture", { "Content-Type": "text/html" })).status).toBe(201);
+  }
+  cases.push(["/releases/dev/example/headers/maven-metadata.xml", mutable, "text/xml; charset=utf-8", null]);
+  for (const [key, cache, type, disposition] of cases) {
+    const response = await request(key, "GET", undefined, key === privateFile ? { Authorization: authorization } : {});
+    expect(response.status, key).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe(cache);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(key === privateFile ? null : "*");
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(response.headers.get("Content-Type")).toBe(type);
+    expect(response.headers.get("Content-Disposition")).toBe(disposition);
+    await response.body?.cancel();
+  }
+}, 10_000);
+
+test("20 failures in ten minutes block the 21st for 15 minutes", async () => {
+  const response = await request("/fixture-auth-window");
+  const { failures, before, after, next } = await response.json();
+  expect(failures).toEqual([...Array(19).fill(0), 900, 900]);
+  expect(before).toBe(1);
+  expect(after).toBe(0);
+  expect(next).toEqual({ sample: true, retry: 0 });
 });

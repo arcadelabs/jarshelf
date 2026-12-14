@@ -1,8 +1,17 @@
 import worker from "../../src/worker";
-import { ArtifactCoordinator as Coordinator } from "../../src/worker";
+import { ArtifactCoordinator as Coordinator, Counters as LiveCounters } from "../../src/worker";
 import { deliverNotices, notifyLater } from "../../src/repo/deploy-notice";
 import { hourly } from "../../src/repo/cron";
-export { Counters } from "../../src/worker";
+import { dayMs, demoDailyRequests } from "../../src/config";
+
+export class Counters extends LiveCounters {
+  demoCapAt(time: number) {
+    const day = Math.floor(time / dayMs);
+    this.demoRequestsToday(time);
+    this.ctx.storage.sql.exec("INSERT INTO daily VALUES (?, ?)", day, demoDailyRequests - 1);
+    return [this.countDemo(time), this.countDemo(time), this.countDemo(time + 1), this.demoRequestsToday(time + 1)];
+  }
+}
 
 export class ArtifactCoordinator extends Coordinator {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -98,6 +107,25 @@ export default {
       const stub = env.ARTIFACTS.getByName("snapshots/dev/jarshelf/widget");
       const futureDays = Number(url.searchParams.get("future") ?? 1);
       await stub.retain("snapshots", "dev/jarshelf/widget", "2.0-SNAPSHOT", 1, 90, Date.now() + futureDays * 86_400_000);
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname === "/fixture-real-cap") {
+      const counter = env.COUNTERS.getByName("fixture-real-cap") as DurableObjectStub<Counters>;
+      return Response.json(await counter.demoCapAt(Date.UTC(2030, 0, 2) - 1));
+    }
+    if (url.pathname === "/fixture-auth-window") {
+      const counter = env.COUNTERS.getByName("fixture-auth-window");
+      const start = Date.UTC(2030, 0, 1);
+      const blockedAt = start + 599_000;
+      const failures = [];
+      for (let i = 0; i < 21; i++) failures.push((await counter.failAuth(i < 19 ? start : blockedAt)).retry);
+      return Response.json({ failures, before: await counter.retryAfter(blockedAt + 899_999),
+        after: await counter.retryAfter(blockedAt + 900_000), next: await counter.failAuth(blockedAt + 900_000) });
+    }
+    if (url.pathname === "/fixture-limit") {
+      const limit = url.searchParams.get("bytes");
+      if (limit === null) await env.DB.prepare("DELETE FROM settings WHERE name = 'storage_limit'").run();
+      else await env.DB.prepare("INSERT OR REPLACE INTO settings VALUES ('storage_limit', ?)").bind(limit).run();
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/fixture-rest-cycle") {
