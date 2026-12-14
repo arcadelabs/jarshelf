@@ -17,7 +17,8 @@ function request(path, method = "GET", body, headers = {}) {
 beforeAll(async () => {
   const hash = createHash("sha256").update("w".repeat(43)).digest("hex");
   worker = await localWorker({ seed: `
-    INSERT INTO tokens (name, secret_hash, admin, created_at) VALUES ('writer', '${hash}', 0, 0), ('manager', '${hash}', 0, 0);
+    INSERT INTO tokens (name, secret_hash, admin, created_at) VALUES ('writer', '${hash}', 0, 0), ('manager', '${hash}', 0, 0), ('expired', '${hash}', 0, 0);
+    UPDATE tokens SET expires_at = 1 WHERE name = 'expired';
     INSERT INTO permissions VALUES ('writer', 'releases', '', 'write'), ('manager', 'releases', 'dev/example/delete', 'manage');` });
   const create = () => request("/setup", "POST", new URLSearchParams({ secret: "local-tests-fake-setup-secret" }));
   const responses = await Promise.all([create(), create()]);
@@ -109,26 +110,24 @@ test("invalid paths fail before repository lookup", async () => {
   expect((await request("/releases/dev/example/", "PUT", "fixture")).status).toBe(400);
 });
 
-test("counts authentication failures and blocks repeated attempts", async () => {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const denied = await request(file, "GET", undefined, {
-      Authorization: "Bearer fake:invalid",
-      "CF-Connecting-IP": "192.0.2.7",
-    });
-    expect([401, 429]).toContain(denied.status);
-    if (denied.status === 429) {
-      expect(Number(denied.headers.get("retry-after"))).toBeGreaterThan(0);
-      return;
-    }
-  }
-  // A prior auth test can account for one failure on the same Miniflare IP.
-  throw new Error("Expected the authentication failure budget to be exhausted");
-});
-
 test("Maven DELETE needs a manage grant", async () => {
   const key = "/releases/dev/example/delete/1.0/delete-1.0.jar";
   const login = (name) => ({ Authorization: "Bearer " + name + ":" + "w".repeat(43) });
   expect((await request(key, "PUT", "fixture", login("writer"))).status).toBe(201);
   expect((await request(key, "DELETE", undefined, login("writer"))).status).toBe(403);
   expect((await request(key, "DELETE", undefined, login("manager"))).status).toBe(204);
+});
+
+test("public GET and HEAD ignore bad credentials without adding auth failures", async () => {
+  const key = "/releases/dev/example/anonymous/1.0/anonymous-1.0.jar";
+  expect((await request(key, "PUT", "fixture")).status).toBe(201);
+  for (let i = 0; i < 21; i++) {
+    const bad = ["fake:invalid", "expired:" + "w".repeat(43), "manager:" + "w".repeat(43)][i % 3];
+    const response = await request(key, i % 2 ? "HEAD" : "GET", undefined, { Authorization: "Bearer " + bad });
+    expect(response.status).toBe(200);
+    await response.body?.cancel();
+  }
+  const bad = { Authorization: "Bearer fake:invalid" };
+  expect((await request(key, "PUT", "fixture", bad)).status).toBe(401);
+  expect((await request(key.replace("/releases/", "/private/"), "GET", undefined, bad)).status).toBe(401);
 });

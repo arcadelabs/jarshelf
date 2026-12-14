@@ -3,7 +3,7 @@ import { restPage } from "./repo/demo";
 import { dashboardAPI } from "./api/dashboard";
 import { serviceWorker, shell } from "./api/shell";
 import { setup } from "./api/setup";
-import { authenticate, canManage, permits } from "./auth/token";
+import { authenticate, canManage, optionalToken, permits } from "./auth/token";
 import { project, sandboxUploadLimit, uploadLimit } from "./config";
 import { checksumSuffix, coordinates, repoPath } from "./maven/path";
 import type { Token } from "./auth/token";
@@ -52,7 +52,9 @@ async function maven(request: Request, env: Env, path: string, ctx: ExecutionCon
   if (!repo || env.DEMO_MODE === "true" && repo.kind === "proxy") return new Response("Repository not found", { status: 404 });
   const item = target.item.join("/");
   let user: Token | undefined;
-  if (!reading || !repo.public && env.DEMO_MODE !== "true" || request.headers.has("Authorization")) {
+  if (reading && (repo.public || env.DEMO_MODE === "true")) {
+    if (request.headers.has("Authorization")) user = await optionalToken(request, env, repo.name, item);
+  } else {
     const token = await authenticate(request, env);
     if (token instanceof Response) return token;
     const allowed = deleting ? await canManage(env, token, repo.name, item)

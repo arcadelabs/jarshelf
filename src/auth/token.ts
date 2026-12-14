@@ -76,13 +76,10 @@ function credentials(header: string) {
   }
 }
 
-export async function authenticate(request: Request, env: Env): Promise<Token | Response> {
-  const blocked = await loginLimit(request, env);
-  if (blocked) return blocked;
+async function verifiedToken(request: Request, env: Env) {
   const header = request.headers.get("Authorization");
-  if (!header) return challenge();
-  const login = credentials(header);
-  if (!login) return loginFailure(request, env);
+  const login = header && credentials(header);
+  if (!login) return;
 
   const token = await env.DB.prepare("SELECT * FROM tokens WHERE name = ?")
     .bind(login.name).first<Token>();
@@ -92,16 +89,34 @@ export async function authenticate(request: Request, env: Env): Promise<Token | 
   );
   const digest = await sha256(login.secret);
   const matches = crypto.subtle.timingSafeEqual(digest, expected);
-  const now = Date.now();
   if (!matches || !token || token.revoked_at !== null ||
-    (token.expires_at !== null && token.expires_at <= now)) return loginFailure(request, env);
+    (token.expires_at !== null && token.expires_at <= Date.now())) return;
+  return token;
+}
 
+async function touchToken(env: Env, token: Token) {
+  const now = Date.now();
   if (token.last_used_at === null || now - token.last_used_at >= tokenTouchInterval) {
     await env.DB.prepare(
       "UPDATE tokens SET last_used_at = ? WHERE name = ? AND (last_used_at IS NULL OR last_used_at <= ?)",
     ).bind(now, token.name, now - tokenTouchInterval).run();
   }
   return token;
+}
+
+export async function authenticate(request: Request, env: Env): Promise<Token | Response> {
+  const blocked = await loginLimit(request, env);
+  if (blocked) return blocked;
+  if (!request.headers.get("Authorization")) return challenge();
+  const token = await verifiedToken(request, env);
+  return token ? touchToken(env, token) : loginFailure(request, env);
+}
+
+export async function optionalToken(request: Request, env: Env, repo: string, path: string) {
+  const token = await verifiedToken(request, env);
+  if (token && await permits(env, token, repo, path, false) && !await loginLimit(request, env)) {
+    return touchToken(env, token);
+  }
 }
 
 export async function permits(env: Env, token: Token, repo: string, path: string, write: boolean) {
