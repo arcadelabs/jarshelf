@@ -2,7 +2,6 @@
   "name": "jarshelf",
   "version": "0.1.0",
   "description": "A Maven repository manager for Cloudflare Workers",
-  "private": true,
   "license": "Apache-2.0",
   "type": "module",
   "repository": "github:arcadelabs/jarshelf",
@@ -17,7 +16,10 @@
     "test": "vitest run --maxWorkers=3",
     "test:compat": "node test/compat/run.mjs",
     "test:compat:paper": "node test/compat/paper.mjs",
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "build:cli": "node scripts/build-cli.mjs",
+    "prepack": "npm run build:cli",
+    "pretest": "npm run build:cli"
   },
   "cloudflare": {
     "bindings": {
@@ -34,5 +36,15 @@
     "typescript": "7.0.2",
     "vitest": "4.1.12",
     "wrangler": "4.173.1"
+  },
+  "bin": {
+    "jarshelf": "bin/jarshelf.mjs"
+  },
+  "files": [
+    "bin/jarshelf.mjs",
+    "NOTICE"
+  ],
+  "publishConfig": {
+    "access": "public"
   }
 }

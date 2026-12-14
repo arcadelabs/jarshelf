@@ -79,6 +79,7 @@ export async function download(request: Request, env: Env, repo: Repo, item: str
     if (!source || source.size > inlineChecksumLimit) return missing(headers);
     const etag = `"${source.etag}-${algorithm}"`;
     headers.set("ETag", etag);
+    headers.set("X-Jarshelf-Checksum", "generated");
     headers.set("Content-Length", String({ md5: 32, sha1: 40, sha256: 64, sha512: 128 }[algorithm]));
     if (matched(request, etag)) return new Response(null, { status: 304, headers });
     if (request.method === "HEAD") return new Response(null, { headers });
