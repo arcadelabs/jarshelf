@@ -4,7 +4,10 @@
   "description": "A Maven repository manager for Cloudflare Workers",
   "license": "Apache-2.0",
   "type": "module",
-  "repository": "github:arcadelabs/jarshelf",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arcadelabs/jarshelf.git"
+  },
   "homepage": "https://github.com/arcadelabs/jarshelf",
   "bugs": "https://github.com/arcadelabs/jarshelf/issues",
   "engines": {
