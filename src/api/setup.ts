@@ -1,16 +1,11 @@
+import { frame, htmlHeaders } from "./shell";
 import { hex, loginFailure, loginLimit, randomToken, sha256 } from "../auth/token";
 import { setupBodyLimit } from "../config";
 
 function setupPage(content: string, status = 200) {
-  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Set up Jarshelf</title><main><h1>Set up Jarshelf</h1>${content}</main></html>`, {
-    status,
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": "default-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-      "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "no-store",
-    },
-  });
+  return new Response(frame(`<main class="gate"><a class="logo" href="/">Jarshelf</a>
+<h1 class="setup-title">Set up</h1>${content}<div class="stripe" aria-hidden="true"></div></main>`),
+    { status, headers: htmlHeaders });
 }
 
 export async function setup(request: Request, env: Env) {
@@ -19,7 +14,7 @@ export async function setup(request: Request, env: Env) {
   ).first();
   if (initialized) return new Response("Not found", { status: 404 });
   if (request.method === "GET") {
-    return setupPage('<form method="post"><label>Setup secret <input name="secret" type="password" required></label><button>Create admin token</button></form>');
+    return setupPage('<form method="post" class="form"><label class="fld"><span>Setup secret</span><input class="inp" name="secret" type="password" autocomplete="off" required></label><button class="bb solid">Create admin token</button></form>');
   }
   if (request.method !== "POST") {
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, POST" } });
@@ -48,5 +43,5 @@ export async function setup(request: Request, env: Env) {
       SELECT ?, 'token.created', 'admin', 'admin' WHERE changes() = 1`).bind(Date.now()),
   ]);
   if (!inserted.meta.changes) return new Response("Not found", { status: 404 });
-  return setupPage(`<p>Copy this token now. You'll only see it once.</p><pre>admin:${secret}</pre>`, 201);
+  return setupPage(`<p class="lede">Copy this token now. You'll only see it once.</p><div class="raw tok"><pre>admin:${secret}</pre></div><a class="bb solid" href="/#/login">Sign in</a>`, 201);
 }

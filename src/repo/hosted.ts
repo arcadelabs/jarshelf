@@ -48,6 +48,31 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     return this.serialize(() => this.writeMetadata(repo, artifact));
   }
 
+  deleteVersion(repo: string, artifact: string, version: string, actor: string) {
+    return this.serialize(async () => {
+      const prefix = `${repo}/${artifact}/${version}/`;
+      const { results } = await this.env.DB.prepare(
+        "SELECT key, size FROM files WHERE repo = ? AND artifact_path = ? AND version = ?",
+      ).bind(repo, artifact, version).all<{ key: string; size: number }>();
+      const files = results.filter((file) => file.key.startsWith(prefix));
+      if (!files.length) return false;
+      const deleteBatch = 1000;
+      for (let i = 0; i < files.length; i += deleteBatch) {
+        await this.env.STORAGE.delete(files.slice(i, i + deleteBatch).map(({ key }) => key));
+      }
+      await this.quota().adjust(-files.reduce((bytes, file) => bytes + file.size, 0));
+      await this.env.DB.batch([
+        this.env.DB.prepare("DELETE FROM files WHERE repo = ? AND artifact_path = ? AND version = ?")
+          .bind(repo, artifact, version),
+        this.env.DB.prepare("DELETE FROM versions WHERE repo = ? AND artifact_path = ? AND version = ?")
+          .bind(repo, artifact, version),
+        audit(this.env, "version.deleted", actor, prefix.slice(0, -1)),
+      ]);
+      await this.writeMetadata(repo, artifact);
+      return true;
+    });
+  }
+
   private serialize<T>(work: () => Promise<T>) {
     const operation = this.pending.then(work);
     this.pending = operation.catch(() => undefined);

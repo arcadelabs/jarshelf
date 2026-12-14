@@ -47,6 +47,10 @@ export class Counters extends DurableObject<Env> {
     return operation;
   }
 
+  storageUsed() {
+    return this.used();
+  }
+
   private used() {
     this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS quota (id INTEGER PRIMARY KEY, bytes INTEGER NOT NULL)");
     return this.ctx.storage.sql.exec<{ bytes: number }>("SELECT bytes FROM quota WHERE id = 1")

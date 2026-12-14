@@ -36,3 +36,9 @@ export const proxyPresets = {
   "Sonatype snapshots": "https://central.sonatype.com/repository/maven-snapshots",
   Fabric: "https://maven.fabricmc.net",
 };
+
+export const sessionAge = 12 * 60 * 60_000;
+export const apiBodyLimit = 32_768;
+export const apiPageSize = 50;
+export const snapshotBuilds = 10;
+export const snapshotDays = 90;

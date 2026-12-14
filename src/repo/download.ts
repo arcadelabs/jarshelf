@@ -1,6 +1,6 @@
 import { hex } from "../auth/token";
 import { directoryPageSize, inlineChecksumLimit, mutableFileAge, publicFileAge } from "../config";
-import { escapeMarkup } from "../maven/metadata";
+import { escapeMarkup } from "../text";
 import { checksumSuffix, coordinates } from "../maven/path";
 
 const algorithms: Record<string, string> = {

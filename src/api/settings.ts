@@ -1,0 +1,68 @@
+import { audit } from "../audit";
+import { apiPageSize, proxyTimeout, snapshotBuilds, snapshotDays, storageLimit } from "../config";
+
+export async function getSettings(env: Env) {
+  const [settings, log] = await env.DB.batch<Record<string, unknown>>([
+    env.DB.prepare("SELECT name, value FROM settings WHERE name IN ('storage_limit', 'snapshot_builds', 'snapshot_days')"),
+    env.DB.prepare("SELECT * FROM audit ORDER BY id DESC LIMIT ?").bind(apiPageSize),
+  ]);
+  return Response.json({
+    settings: {
+      storage_limit: String(storageLimit), snapshot_builds: String(snapshotBuilds), snapshot_days: String(snapshotDays),
+      ...Object.fromEntries(settings.results.map(({ name, value }) => [name, value])),
+    },
+    audit: log.results,
+    discord: Boolean(discordURL(env)),
+  });
+}
+
+export async function putSettings(env: Env, actor: string, data: Record<string, unknown>) {
+  const values = [
+    ["storage_limit", data.storage_limit, storageLimit],
+    ["snapshot_builds", data.snapshot_builds, 100],
+    ["snapshot_days", data.snapshot_days, 3650],
+  ] as const;
+  const changes = [];
+  for (const [key, value, max] of values) {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > max) {
+      return new Response("Invalid storage or retention limits", { status: 400 });
+    }
+    changes.push(env.DB.prepare(`INSERT INTO settings VALUES (?, ?)
+      ON CONFLICT(name) DO UPDATE SET value = excluded.value`).bind(key, String(value)));
+  }
+  await env.DB.batch([...changes, audit(env, "settings.changed", actor)]);
+  return new Response(null, { status: 204 });
+}
+
+function discordURL(env: Env) {
+  const raw = (env as Env & { DISCORD_WEBHOOK_URL?: string }).DISCORD_WEBHOOK_URL;
+  if (!raw) return;
+  try {
+    const url = new URL(raw);
+    if (url.protocol === "https:" && url.hostname === "discord.com" &&
+      /^\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+$/.test(url.pathname) && !url.username && !url.password && !url.port) {
+      return new URL(url.origin + url.pathname);
+    }
+  } catch {
+    return;
+  }
+}
+
+export async function testDiscord(env: Env, actor: string) {
+  const url = discordURL(env);
+  if (!url || env.DEMO_MODE === "true") return new Response("Discord webhook isn't configured", { status: 409 });
+  let sent = false;
+  try {
+    const response = await fetch(url.href, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(proxyTimeout),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "Jarshelf webhook test", allowed_mentions: { parse: [] } }),
+    });
+    sent = response.ok;
+    await response.body?.cancel();
+  } catch {
+    sent = false;
+  }
+  await audit(env, sent ? "discord.test" : "discord.failed", actor).run();
+  return sent ? new Response(null, { status: 204 }) : new Response("Discord didn't accept the message", { status: 502 });
+}

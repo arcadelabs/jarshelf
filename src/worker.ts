@@ -1,3 +1,5 @@
+import { dashboardAPI } from "./api/dashboard";
+import { serviceWorker, shell } from "./api/shell";
 import { setup } from "./api/setup";
 import { authenticate, permits } from "./auth/token";
 import { project } from "./config";
@@ -90,7 +92,18 @@ export default {
     try {
       if (path === "/api/health") return await health(request, env);
       if (path === "/setup") return await setup(request, env);
-      if (path === "/" || path.startsWith("/api/")) return new Response("Not found", { status: 404 });
+      if (path === "/" && request.method === "GET") return await shell(request, env);
+      if (path === "/sw.js" && request.method === "GET") return serviceWorker();
+      if (path.startsWith("/assets/") || path.startsWith("/fonts/") || path === "/manifest.webmanifest") {
+        return env.ASSETS.fetch(request);
+      }
+      if (path.startsWith("/api/")) {
+        const response = await dashboardAPI(request, env);
+        const headers = new Headers(response.headers);
+        headers.set("Cache-Control", path.startsWith("/api/badge/") ? "public, max-age=60" : "no-store");
+        headers.set("X-Content-Type-Options", "nosniff");
+        return new Response(response.body, { status: response.status, headers });
+      }
       return await maven(request, env, path, ctx);
     } catch {
       return new Response("Repository request failed", { status: 500, headers: { "Cache-Control": "no-store" } });

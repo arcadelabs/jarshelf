@@ -1,9 +1,5 @@
+import { escapeMarkup } from "../text";
 import { sortVersions } from "./version";
-
-export function escapeMarkup(value: string) {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-}
 
 export async function artifactMetadata(env: Env, repo: string, path: string) {
   const { results } = await env.DB.prepare(
