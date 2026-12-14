@@ -120,7 +120,7 @@ async function evict(env: Env, sql: SqlStorage, repo: ProxyRepo, key: string, de
   if (removed.size > 0) {
     await env.STORAGE.delete(Array.from(removed));
     for (const name of removed) sql.exec("DELETE FROM proxy_entries WHERE key = ?", name);
-    await env.COUNTERS.getByName("quota").adjust(-freed);
+    await env.COUNTERS.getByName("quota").adjust(-freed, true);
   }
   return true;
 }
@@ -170,7 +170,7 @@ export async function fillProxy(
       const evicted = entry && !entry.missing ? true : undefined;
       if (entry && evicted) {
         await env.STORAGE.delete(key);
-        await env.COUNTERS.getByName("quota").adjust(-entry.bytes);
+        await env.COUNTERS.getByName("quota").adjust(-entry.bytes, true);
       }
       sql.exec("DELETE FROM proxy_entries WHERE missing = 1 AND expires <= ?", Date.now());
       remember(sql, repo.name, {
@@ -214,16 +214,16 @@ export async function fillProxy(
     const cap = await env.DB.prepare("SELECT value FROM settings WHERE name = 'storage_limit'")
       .first<string>("value");
     const reserved = Math.max(0, delta);
-    if (!await quota.reserve(reserved, cap === null ? storageLimit : Number(cap))) return { status: 507 };
+    if (!await quota.reserve(reserved, cap === null ? storageLimit : Number(cap), true)) return { status: 507 };
     let object: R2Object;
     try {
       object = await env.STORAGE.put(key, data, { sha1: digest, httpMetadata: { contentType: contentType(key) } });
     } catch {
-      await quota.adjust(-reserved);
+      await quota.adjust(-reserved, true);
       return { status: 502 };
     }
     const adjustment = object.size - (entry?.bytes ?? 0) - reserved;
-    if (adjustment) await quota.adjust(adjustment);
+    if (adjustment) await quota.adjust(adjustment, true);
     remember(sql, repo.name, {
       key, bytes: object.size, day,
       expires: mutable(item) ? Date.now() + (repo.metadata_ttl ?? proxyMetadataAge) : Number.MAX_SAFE_INTEGER,

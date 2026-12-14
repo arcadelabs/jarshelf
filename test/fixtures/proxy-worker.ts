@@ -28,7 +28,7 @@ globalThis.fetch = (async (input, init) => {
 }) as typeof fetch;
 
 export default {
-  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     if (new URL(request.url).pathname === "/fixture-switch") {
       return env.DB.prepare("UPDATE repos SET upstream_url = 'https://fixture.example.com/changed' WHERE name = 'central'")
         .run().then(() => new Response(null, { status: 204 }));
@@ -37,6 +37,14 @@ export default {
       const key = new URL(request.url).searchParams.get("key");
       return env.STORAGE.head(key!).then((object) => Response.json({ cached: object !== null }));
     }
-    return worker.fetch(request, env, ctx);
+    const names: string[] = [];
+    const COUNTERS = { getByName(name: string) {
+      names.push(name);
+      return env.COUNTERS.getByName(name);
+    } } as Env["COUNTERS"];
+    const response = await worker.fetch(request, { ...env, COUNTERS }, ctx);
+    const headers = new Headers(response.headers);
+    headers.set("X-Fixture-Proxy-Shards", names.filter((name) => name.startsWith("proxy-cache")).join(","));
+    return new Response(response.body, { status: response.status, headers });
   },
 };

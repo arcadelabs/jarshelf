@@ -3,7 +3,7 @@ import { countDownload, flushCounts } from "./statistics";
 import { DurableObject } from "cloudflare:workers";
 import { fillProxy } from "./proxy";
 import type { ProxyRepo } from "./proxy";
-import { authCooldown, authFailureLimit, authWindow, dayMs, demoDailyRequests } from "../config";
+import { authCooldown, authFailureLimit, authWindow, dayMs, demoDailyRequests, proxyCacheLimit } from "../config";
 
 export class Counters extends DurableObject<Env> {
   private failures = 0;
@@ -26,19 +26,30 @@ export class Counters extends DurableObject<Env> {
     return { sample: this.failures === 1, retry: this.retryAfter() };
   }
 
-  reserve(bytes: number, cap: number) {
+  reserve(bytes: number, cap: number, proxy = false) {
     return this.ctx.storage.transactionSync(() => {
       const used = this.used();
       if (used + bytes > cap) return false;
+      if (proxy && !this.reserveProxy(bytes)) return false;
       this.setUsed(used + bytes);
       return true;
     });
   }
 
-  adjust(bytes: number) {
+  adjust(bytes: number, proxy = false) {
     this.ctx.storage.transactionSync(() => {
+      if (proxy) this.reserveProxy(bytes);
       this.setUsed(Math.max(0, this.used() + bytes));
     });
+  }
+
+  private reserveProxy(bytes: number) {
+    const sql = this.ctx.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS proxy_usage (id INTEGER PRIMARY KEY, bytes INTEGER NOT NULL)");
+    const used = sql.exec<{ bytes: number }>("SELECT bytes FROM proxy_usage WHERE id = 1").toArray()[0]?.bytes ?? 0;
+    if (bytes > 0 && used + bytes > proxyCacheLimit) return false;
+    sql.exec("INSERT OR REPLACE INTO proxy_usage VALUES (1, ?)", Math.max(0, used + bytes));
+    return true;
   }
 
   private seeding: Promise<boolean> | undefined;

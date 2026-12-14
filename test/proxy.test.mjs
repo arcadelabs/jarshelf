@@ -71,3 +71,9 @@ test("changing a proxy upstream expires its old files and misses", async () => {
   expect((await get("/fixture-switch")).status).toBe(204);
   expect(await (await get(path)).text()).toBe("proxy next data");
 });
+
+test("group proxy members fill through separate repo shards", async () => {
+  const hit = await get("/public/dev/fallback/shards/1.0/shards-1.0.jar");
+  expect(hit.status).toBe(200);
+  expect(hit.headers.get("x-fixture-proxy-shards")).toBe("proxy-cache:central,proxy-cache:second");
+});

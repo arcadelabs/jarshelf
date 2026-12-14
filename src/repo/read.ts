@@ -39,7 +39,7 @@ export async function readRepository(
       }
       const key = member.name + "/" + item;
       if (member.kind === "proxy") {
-        const filled = await env.COUNTERS.getByName("proxy-cache").proxy(member, target.item, proxyFetchLimit);
+        const filled = await env.COUNTERS.getByName("proxy-cache:" + member.name).proxy(member, target.item, proxyFetchLimit);
         if (filled.status === 404) {
           const spent = 1 + Number(!member.public) + filled.used + (filled.evicted ? groupProxyEvictionCost : 0);
           remaining += cost - spent;
@@ -61,7 +61,7 @@ export async function readRepository(
   }
 
   if (repo.kind === "proxy") {
-    const filled = await env.COUNTERS.getByName("proxy-cache").proxy(repo, target.item, proxyFetchLimit);
+    const filled = await env.COUNTERS.getByName("proxy-cache:" + repo.name).proxy(repo, target.item, proxyFetchLimit);
     if (filled.status !== 200) return resultError(filled.status);
     return recordDownload(request, await download(request, env, repo, target.item, target.key), env, ctx, repo.name, target.item);
   }
