@@ -7,3 +7,5 @@ worker-configuration.d.ts
 PROGRESS.md
 QUESTIONS.md
 HANDOFF.md
+
+public/assets/app.js

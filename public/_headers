@@ -1,0 +1,5 @@
+/assets/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+/fonts/*
+  X-Content-Type-Options: nosniff

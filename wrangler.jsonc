@@ -3,6 +3,8 @@
   "name": "jarshelf",
   "main": "src/worker.ts",
   "compatibility_date": "2026-10-01",
+  "build": { "command": "npm run build", "watch_dir": ["src/ui"] },
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "r2_buckets": [{ "binding": "STORAGE" }],
   "d1_databases": [{ "binding": "DB", "database_name": "jarshelf" }],
   "durable_objects": {
