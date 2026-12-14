@@ -14,6 +14,7 @@ globalThis.fetch = (async (input, init) => {
   if (url.pathname.includes("/blocked/")) {
     throw new Error("Blocked group must never reach the upstream");
   }
+  if (/^(\/changed)?\/dev\/fallback\//.test(url.pathname)) return new Response(null, { status: 404 });
   if (url.pathname.includes("/missing/")) {
     return new Response(null, { status: counts.get(url.pathname) === 1 ? 404 : 500 });
   }

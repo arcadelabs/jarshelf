@@ -22,6 +22,12 @@ export const mutableFileAge = 60;
 
 export const groupMembersLimit = 10;
 export const proxyFetchLimit = 2;
+// Leave room for repository lookup, auth and download counting.
+export const groupSubrequestBudget = 36;
+// Permission lookup, proxy RPC, upstream fetches, quota, R2 and download reads.
+export const groupProxyCost = 13;
+export const groupProxyEvictionCost = 2;
+export const groupHostedCost = 4;
 export const proxyCacheLimit = 3_000_000_000;
 export const proxyMetadataAge = 30 * 60_000;
 export const proxyNegativeAge = 10 * 60_000;

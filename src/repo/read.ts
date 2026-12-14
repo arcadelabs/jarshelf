@@ -1,8 +1,8 @@
 import { recordDownload } from "./statistics";
 import { permits } from "../auth/token";
 import type { Token } from "../auth/token";
-import { groupMembersLimit, proxyFetchLimit } from "../config";
-import { coordinates } from "../maven/path";
+import { groupHostedCost, groupMembersLimit, groupProxyCost, groupProxyEvictionCost, groupSubrequestBudget, proxyFetchLimit } from "../config";
+import { checksumSuffix, coordinates } from "../maven/path";
 import { directory, download } from "./download";
 import type { ProxyRepo } from "./proxy";
 
@@ -25,15 +25,25 @@ export async function readRepository(
       WHERE group_members.repo = ? AND repos.kind <> 'group' ORDER BY position LIMIT ?`)
       .bind(repo.name, groupMembersLimit).all<ProxyRepo>();
 
-    let remaining = proxyFetchLimit;
+    let remaining = groupSubrequestBudget;
     let error: 502 | 507 | undefined;
+    const item = target.item.join("/");
     for (const member of results) {
-      if (env.DEMO_MODE === "true" && member.kind === "proxy") continue;
-      if (env.DEMO_MODE !== "true" && !member.public && (!token || !await permits(env, token, member.name, target.item.join("/"), false))) continue;
-      const key = member.name + "/" + target.item.join("/");
+      if (env.DEMO_MODE === "true" && member.kind === "proxy" || !member.public && !token && env.DEMO_MODE !== "true") continue;
+      const cost = member.kind === "proxy" ? groupProxyCost : groupHostedCost;
+      if (remaining < cost) break;
+      remaining -= cost;
+      if (env.DEMO_MODE !== "true" && !member.public && !await permits(env, token!, member.name, item, false)) {
+        remaining += cost - 1;
+        continue;
+      }
+      const key = member.name + "/" + item;
       if (member.kind === "proxy") {
-        const filled = await env.COUNTERS.getByName("proxy-cache").proxy(member, target.item, remaining);
-        remaining -= filled.used;
+        const filled = await env.COUNTERS.getByName("proxy-cache").proxy(member, target.item, proxyFetchLimit);
+        if (filled.status === 404) {
+          const spent = 1 + Number(!member.public) + filled.used + (filled.evicted ? groupProxyEvictionCost : 0);
+          remaining += cost - spent;
+        }
         if (filled.status !== 200) {
           if (filled.status !== 404) error = filled.status;
           continue;
@@ -42,6 +52,10 @@ export async function readRepository(
       const result = await download(request, env, { ...member, public: member.public && repo.public },
         target.item, key);
       if (result.status !== 404) return recordDownload(request, result, env, ctx, member.name, target.item);
+      if (member.kind === "hosted") {
+        const spent = Number(!member.public) + (checksumSuffix.test(key) ? 2 : 1);
+        remaining += cost - spent;
+      }
     }
     return resultError(error ?? 404);
   }

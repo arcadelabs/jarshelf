@@ -5,7 +5,9 @@ let worker;
 beforeAll(async () => {
   worker = await localWorker({
     entrypoint: "test/fixtures/proxy-worker.ts",
-    seed: `UPDATE repos SET upstream_url = 'https://fixture.example.com', block_groups = '["dev.blocked"]', cache_limit = 30 WHERE name = 'central';`,
+    seed: `UPDATE repos SET upstream_url = 'https://fixture.example.com', block_groups = '["dev.blocked"]', cache_limit = 30 WHERE name = 'central';
+      INSERT INTO repos (name, kind, policy, public, upstream_url) VALUES ('second', 'proxy', 'mixed', 1, 'https://fixture.example.com/second');
+      INSERT INTO group_members (repo, member, position) VALUES ('public', 'second', 3);`,
   });
 }, 50_000);
 afterAll(async () => { await worker?.close(); });
@@ -21,6 +23,13 @@ test("group serves the first verified proxy hit and remembers it", async () => {
   expect(await state.json()).toEqual({ cached: true });
   const cached = await get("/central" + path);
   expect(await cached.text()).toBe("proxy test data");
+});
+
+test("a proxy miss leaves enough budget to verify a hit from the next member", async () => {
+  const path = "/dev/fallback/sample/1.0/sample-1.0.jar";
+  const hit = await get("/public" + path);
+  expect(hit.status).toBe(200);
+  expect(await hit.text()).toBe("proxy test data");
 });
 
 test("an incomplete or corrupted upstream body never enters the cache", async () => {

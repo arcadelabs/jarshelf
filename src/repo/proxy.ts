@@ -20,7 +20,7 @@ export type ProxyRepo = Repo & {
 };
 
 type Entry = { key: string; bytes: number; expires: number; day: number; missing: number };
-type ProxyResult = { status: 200 | 404 | 502 | 507; used: number };
+type ProxyResult = { status: 404; used: number; evicted?: true } | { status: 200 | 502 | 507 };
 
 export function proxyURL(raw: string) {
   let url: URL;
@@ -144,15 +144,15 @@ export async function fillProxy(
   if (entry && entry.expires > Date.now()) {
     if (entry.missing) return { status: 404, used: 0 };
     if (entry.day < day) sql.exec("UPDATE proxy_entries SET day = ? WHERE key = ?", day, key);
-    return { status: 200, used: 0 };
+    return { status: 200 };
   }
   if (maxFetches <= 0) return { status: 404, used: 0 };
 
   const headers = new Headers({ "Accept-Encoding": "identity" });
   if (repo.upstream_secret) {
-    if (!/^UPSTREAM_[A-Z0-9_]+$/.test(repo.upstream_secret)) return { status: 502, used: 0 };
+    if (!/^UPSTREAM_[A-Z0-9_]+$/.test(repo.upstream_secret)) return { status: 502 };
     const secret = (env as unknown as Record<string, unknown>)[repo.upstream_secret];
-    if (typeof secret !== "string" || !secret) return { status: 502, used: 0 };
+    if (typeof secret !== "string" || !secret) return { status: 502 };
     headers.set("Authorization", secret);
   }
   const source = base.href.replace(/\/$/, "") + "/" + item.map(encodeURIComponent).join("/");
@@ -167,7 +167,8 @@ export async function fillProxy(
     used++;
     remote = await fetchSource(source);
     if (remote.status === 404) {
-      if (entry && !entry.missing) {
+      const evicted = entry && !entry.missing ? true : undefined;
+      if (entry && evicted) {
         await env.STORAGE.delete(key);
         await env.COUNTERS.getByName("quota").adjust(-entry.bytes);
       }
@@ -175,10 +176,10 @@ export async function fillProxy(
       remember(sql, repo.name, {
         key, bytes: 0, day, expires: Date.now() + (repo.negative_ttl ?? proxyNegativeAge), missing: 1,
       });
-      return { status: 404, used };
+      return { status: 404, used, evicted };
     }
     if (!remote.ok || !remote.body || remote.headers.get("Content-Type")?.startsWith("text/html")) {
-      return { status: 502, used };
+      return { status: 502 };
     }
 
     let data: string | ReadableStream = remote.body;
@@ -188,38 +189,38 @@ export async function fillProxy(
       data = await smallText(remote);
       const size = { md5: 32, sha1: 40, sha256: 64, sha512: 128 }[sidecar];
       if (!new RegExp(`^[a-f0-9]{${size}}$`, "i").test(data.trim().split(/\s+/, 1)[0])) {
-        return { status: 502, used };
+        return { status: 502 };
       }
       length = new TextEncoder().encode(data).length;
     } else {
-      if (used >= maxFetches) return { status: 502, used };
+      if (used >= maxFetches) return { status: 502 };
       const size = remote.headers.get("Content-Length");
-      if (size === null || !/^\d+$/.test(size)) return { status: 502, used };
+      if (size === null || !/^\d+$/.test(size)) return { status: 502 };
       length = Number(size);
       used++;
       const checksum = await fetchSource(source + ".sha1");
       if (!checksum.ok) {
         await checksum.body?.cancel();
-        return { status: 502, used };
+        return { status: 502 };
       }
       digest = sha1(await smallText(checksum));
-      if (!digest) return { status: 502, used };
+      if (!digest) return { status: 502 };
     }
 
-    if (length > (repo.cache_limit ?? proxyCacheLimit) || length > proxyCacheLimit) return { status: 507, used };
+    if (length > (repo.cache_limit ?? proxyCacheLimit) || length > proxyCacheLimit) return { status: 507 };
     const delta = length - (entry?.bytes ?? 0);
-    if (!await evict(env, sql, repo, key, delta)) return { status: 507, used };
+    if (!await evict(env, sql, repo, key, delta)) return { status: 507 };
     const quota = env.COUNTERS.getByName("quota");
     const cap = await env.DB.prepare("SELECT value FROM settings WHERE name = 'storage_limit'")
       .first<string>("value");
     const reserved = Math.max(0, delta);
-    if (!await quota.reserve(reserved, cap === null ? storageLimit : Number(cap))) return { status: 507, used };
+    if (!await quota.reserve(reserved, cap === null ? storageLimit : Number(cap))) return { status: 507 };
     let object: R2Object;
     try {
       object = await env.STORAGE.put(key, data, { sha1: digest, httpMetadata: { contentType: contentType(key) } });
     } catch {
       await quota.adjust(-reserved);
-      return { status: 502, used };
+      return { status: 502 };
     }
     const adjustment = object.size - (entry?.bytes ?? 0) - reserved;
     if (adjustment) await quota.adjust(adjustment);
@@ -228,9 +229,9 @@ export async function fillProxy(
       expires: mutable(item) ? Date.now() + (repo.metadata_ttl ?? proxyMetadataAge) : Number.MAX_SAFE_INTEGER,
       missing: 0,
     });
-    return { status: 200, used };
+    return { status: 200 };
   } catch {
-    return { status: 502, used };
+    return { status: 502 };
   } finally {
     if (remote?.body && !remote.bodyUsed && !remote.body.locked) await remote.body.cancel();
   }
