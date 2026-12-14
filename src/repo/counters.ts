@@ -70,14 +70,20 @@ export class Counters extends DurableObject<Env> {
     const day = Math.floor(time / dayMs);
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
-      sql.exec("CREATE TABLE IF NOT EXISTS daily (day INTEGER PRIMARY KEY, requests INTEGER NOT NULL)");
-      const count = sql.exec<{ requests: number }>("SELECT requests FROM daily WHERE day = ?", day).toArray()[0]?.requests ?? 0;
+      const count = this.demoRequestsToday(time);
       if (count >= demoDailyRequests) return false;
       sql.exec("DELETE FROM daily WHERE day < ?", day);
       sql.exec(`INSERT INTO daily VALUES (?, 1)
         ON CONFLICT(day) DO UPDATE SET requests = requests + 1`, day);
       return true;
     });
+  }
+
+  demoRequestsToday(time: number) {
+    const day = Math.floor(time / dayMs);
+    const sql = this.ctx.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS daily (day INTEGER PRIMARY KEY, requests INTEGER NOT NULL)");
+    return sql.exec<{ requests: number }>("SELECT requests FROM daily WHERE day = ?", day).toArray()[0]?.requests ?? 0;
   }
 
   private flushing: Promise<number> | undefined;

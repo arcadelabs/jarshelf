@@ -27,6 +27,7 @@ function tiles(repos: Repo[]) {
 export async function overviewView() {
   const data = await api<{
     artifacts: number; used: number; cap: number; storageTotal: boolean; repos: Repo[];
+    requestBudget: { used: number; cap: number } | null;
     recent: { repo: string; artifact_path: string; version: string; uploader: string | null; uploaded_at: number }[];
   }>("overview");
   const percent = data.cap > 0 ? Math.min(100, Math.floor(data.used / data.cap * 100)) : 0;
@@ -34,13 +35,18 @@ export async function overviewView() {
 <div class="st"><div class="lab">Repositories</div><div class="v num" data-count="${data.repos.length}">${number(data.repos.length)}</div></div>
 <div class="st"><div class="lab">${data.storageTotal ? "Storage used" : "Public storage"}</div><div class="v num">${esc(size(data.used))}</div>
 <progress value="${percent}" max="100" aria-label="Storage used"></progress><div class="k">of ${esc(size(data.cap))}</div></div></div>`;
+  const budget = data.requestBudget;
+  const requests = budget ? panel("Request budget today", `<div class="st">
+<div class="v num">${number(budget.used)} of ${number(budget.cap)}</div>
+<progress value="${budget.used}" max="${budget.cap}" aria-label="Demo requests today"></progress>
+<div class="k">Demo requests used. Resets at midnight UTC.</div></div>`, "c5") : "";
   const recent = data.recent.length ? `<div class="log">${data.recent.map((entry) => `
 <div class="l wide"><span class="t">${esc(new Date(entry.uploaded_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span>
 <span class="k">${esc(entry.repo)}</span><span class="s"><a class="linkid" href="${artifactHref(entry.repo, entry.artifact_path)}">${esc(entry.artifact_path.split("/").at(-1)!)}</a> ${esc(entry.version)} ${entry.uploader ? `· ${esc(entry.uploader)}` : ""}</span></div>`).join("")}</div>` :
       empty("No deploys yet.");
   return `<div class="hero rv"><div>${title("Overview")}<div class="huge num" data-count="${data.artifacts}">${number(data.artifacts)}</div>
 <div class="lab card-title">${data.artifacts === 1 ? "Indexed artifact" : "Indexed artifacts"}</div></div>${status}</div>
-<div class="bento">${panel("Repositories", tiles(data.repos), "c7")}${panel("Recent deploys", recent, "c5")}</div>`;
+<div class="bento">${panel("Repositories", tiles(data.repos), "c7")}${panel("Recent deploys", recent, "c5")}${requests}</div>`;
 }
 
 export async function browseView(repo: string | undefined, path: string) {

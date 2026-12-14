@@ -2,7 +2,7 @@ import { demoHides } from "../repo/demo";
 import { statsFor } from "../repo/statistics";
 import { canManage, hex, permits } from "../auth/token";
 import type { Token } from "../auth/token";
-import { apiPageSize, checksumTextLimit, directoryPageSize, storageLimit } from "../config";
+import { apiPageSize, checksumTextLimit, demoDailyRequests, directoryPageSize, storageLimit } from "../config";
 import { escapeMarkup } from "../text";
 import { repoPath } from "../maven/path";
 import { sortVersions } from "../maven/version";
@@ -46,8 +46,12 @@ export async function overview(env: Env, user: Token | null) {
   const used = user?.admin
     ? await env.COUNTERS.getByName("quota").storageUsed()
     : repos.filter(({ public: visible }) => visible).reduce((sum, repo) => sum + repo.bytes, 0);
+  const requestBudget = env.DEMO_MODE === "true" ? {
+    used: await env.COUNTERS.getByName("demo-budget").demoRequestsToday(Date.now()),
+    cap: demoDailyRequests,
+  } : null;
   return Response.json({
-    repos, recent: recent.results, artifacts: count.results[0]?.total ?? 0,
+    repos, requestBudget, recent: recent.results, artifacts: count.results[0]?.total ?? 0,
     used, cap: Number(cap.results[0]?.value ?? storageLimit), storageTotal: Boolean(user?.admin),
   });
 }

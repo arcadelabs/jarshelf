@@ -47,6 +47,14 @@ test("demo leaves private repos unseeded and hides any existing ones", async () 
   expect(await (await get("/api/search?q=hidden")).json()).toEqual({ results: [] });
 });
 
+test("Overview reports today's demo allowance and requests counted so far", async () => {
+  const before = (await (await get("/api/overview")).json()).requestBudget;
+  const after = (await (await get("/api/overview")).json()).requestBudget;
+  expect(before.cap).toBe(15_000);
+  expect(before.used).toBeGreaterThan(0);
+  expect(after.used).toBe(before.used + 1);
+});
+
 test("demo responds with the static resting page when its counter denies a request", async () => {
   const response = await get("/fixture-cap");
   expect(response.status).toBe(429);
