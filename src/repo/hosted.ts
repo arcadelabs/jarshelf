@@ -3,7 +3,7 @@ import { retentionPlan } from "./retention";
 import { DurableObject } from "cloudflare:workers";
 import { audit } from "../audit";
 import { hex } from "../auth/token";
-import { checksumTextLimit, metadataWriteInterval, sandboxStorageLimit, sandboxUploadLimit, storageLimit, uploadLimit } from "../config";
+import { checksumTextLimit, inlineChecksumLimit, metadataWriteInterval, sandboxStorageLimit, sandboxUploadLimit, storageLimit, uploadLimit } from "../config";
 import { artifactMetadata } from "../maven/metadata";
 import { checksumSuffix, coordinates } from "../maven/path";
 import { contentType } from "./download";
@@ -31,12 +31,16 @@ function objectOptions(key: string, actor: string, immutable: boolean): R2PutOpt
   };
 }
 
-function md5Value(text: string) {
+function checksumValue(text: string) {
   return text.trim().split(/\s+/)[0].toLowerCase();
 }
 
 function objectMD5(object: R2Object) {
   return object.checksums.md5 ? hex(object.checksums.md5) : object.etag.toLowerCase();
+}
+
+function badDigest(error: unknown) {
+  return error instanceof Error && error.message.endsWith("(10037)");
 }
 
 export class ArtifactCoordinator extends DurableObject<Env> {
@@ -157,8 +161,8 @@ export class ArtifactCoordinator extends DurableObject<Env> {
 
   private async storedWrite(
     key: string, body: string | ReadableStream | null, size: number, actor: string, immutable: boolean,
+    old: R2Object | null, sha1?: string,
   ) {
-    const old = await this.env.STORAGE.head(key);
     if (immutable && old) return null;
     const delta = size - (old?.size ?? 0);
     const reserved = Math.max(0, delta);
@@ -170,7 +174,7 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     }
     let object: R2Object | null;
     try {
-      object = await this.env.STORAGE.put(key, body, objectOptions(key, actor, immutable));
+      object = await this.env.STORAGE.put(key, body, { ...objectOptions(key, actor, immutable), sha1 });
     } catch (error) {
       await this.adjustQuota(key, -reserved);
       throw error;
@@ -178,6 +182,34 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     const adjustment = object ? object.size - (old?.size ?? 0) - reserved : -reserved;
     await this.adjustQuota(key, adjustment);
     return object && { object, old };
+  }
+
+  private async checkSHA1(key: string, expected: string) {
+    const source = await this.env.STORAGE.get(key);
+    if (!source) return;
+    if (source.checksums.sha1 || source.size <= inlineChecksumLimit) {
+      const stored = source.checksums.sha1;
+      if (stored) await source.body.cancel();
+      const digest = stored ?? await crypto.subtle.digest("SHA-1", await source.arrayBuffer());
+      return hex(digest) === expected ? undefined : 400;
+    }
+
+    // Let R2 hash large files without rewriting the published object.
+    const quota = this.quota();
+    if (!await quota.reserve(source.size, await this.cap())) {
+      await source.body.cancel();
+      return 507;
+    }
+    const scratch = "/sha1/" + crypto.randomUUID();
+    try {
+      await this.env.STORAGE.put(scratch, source.body, { sha1: expected });
+    } catch (error) {
+      await quota.adjust(-source.size);
+      if (badDigest(error)) return 400;
+      throw error;
+    }
+    await this.env.STORAGE.delete(scratch);
+    await quota.adjust(-source.size);
   }
 
   private async mutate(request: Request) {
@@ -214,12 +246,40 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     if (checksum) {
       if (length > checksumTextLimit) return new Response("Checksum file is too large", { status: 413 });
       body = await request.text();
-      if (!new RegExp(`^[a-f0-9]{${checksumBytes[checksum] * 2}}$`).test(md5Value(body))) {
+      if (!new RegExp(`^[a-f0-9]{${checksumBytes[checksum] * 2}}$`).test(checksumValue(body))) {
         return new Response("Invalid checksum", { status: 400 });
       }
     }
 
-    const result = await this.storedWrite(key, body, length, actor, immutable);
+    if (checksum === "sha1") {
+      const status = await this.checkSHA1(plainKey, checksumValue(body as string));
+      if (status === 400) {
+        await audit(this.env, "checksum.mismatch", actor, key).run();
+        return new Response("SHA1 doesn't match the uploaded file", { status });
+      }
+      if (status === 507) {
+        await audit(this.env, "quota.exceeded", actor, key).run();
+        return new Response("Repository storage limit reached", { status });
+      }
+    }
+
+    const previous = await this.env.STORAGE.head(key);
+    let sha1: string | undefined;
+    if (!checksum && !previous) {
+      const sidecar = await this.env.STORAGE.get(key + ".sha1");
+      if (sidecar && sidecar.size <= checksumTextLimit) {
+        const candidate = checksumValue(await sidecar.text());
+        if (/^[a-f0-9]{40}$/.test(candidate)) sha1 = candidate;
+      } else await sidecar?.body.cancel();
+    }
+    let result;
+    try {
+      result = await this.storedWrite(key, body, length, actor, immutable, previous, sha1);
+    } catch (error) {
+      if (!sha1 || !badDigest(error)) throw error;
+      await this.remove(key + ".sha1", repo, actor, coords, "checksum.mismatch");
+      return new Response("SHA1 doesn't match the uploaded file", { status: 400 });
+    }
     if (result === null) return new Response("Release file already exists", { status: 409 });
     if (!result) {
       await audit(this.env, "quota.exceeded", actor, key).run();
@@ -233,13 +293,13 @@ export class ArtifactCoordinator extends DurableObject<Env> {
 
     if (checksum === "md5") {
       const source = await this.env.STORAGE.head(plainKey);
-      if (source && objectMD5(source) !== md5Value(body as string)) {
+      if (source && objectMD5(source) !== checksumValue(body as string)) {
         await this.remove(plainKey, repo, actor, coords, "checksum.mismatch");
         return new Response("MD5 doesn't match the uploaded file", { status: 400 });
       }
     } else if (!checksum) {
       const sidecar = await this.env.STORAGE.get(key + ".md5");
-      if (sidecar && sidecar.size <= checksumTextLimit && objectMD5(object) !== md5Value(await sidecar.text())) {
+      if (sidecar && sidecar.size <= checksumTextLimit && objectMD5(object) !== checksumValue(await sidecar.text())) {
         await this.remove(key, repo, actor, coords, "checksum.mismatch");
         return new Response("MD5 doesn't match the uploaded file", { status: 400 });
       }
@@ -323,7 +383,7 @@ export class ArtifactCoordinator extends DurableObject<Env> {
       await this.env.STORAGE.delete(key);
       await this.adjustQuota(key, -old.size);
     } else if (xml !== undefined) {
-      const result = await this.storedWrite(key, xml, new TextEncoder().encode(xml).length, "jarshelf", false);
+      const result = await this.storedWrite(key, xml, new TextEncoder().encode(xml).length, "jarshelf", false, old);
       if (!result) {
         await audit(this.env, "quota.exceeded", "jarshelf", key).run();
         throw new Error("Storage quota rejected metadata rebuild");

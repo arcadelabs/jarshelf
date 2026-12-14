@@ -131,3 +131,23 @@ test("public GET and HEAD ignore bad credentials without adding auth failures", 
   expect((await request(key, "PUT", "fixture", bad)).status).toBe(401);
   expect((await request(key.replace("/releases/", "/private/"), "GET", undefined, bad)).status).toBe(401);
 });
+
+test.each([16, 2_000_001])("rejects a bad SHA1 on a %i-byte upload and accepts the retry", async (size) => {
+  const key = `/releases/dev/example/sha1/1.${size}/sha1-1.${size}.jar`;
+  const bytes = Buffer.alloc(size, 42);
+  const sha1 = createHash("sha1").update(bytes).digest("hex");
+  expect((await request(key, "PUT", bytes)).status).toBe(201);
+  expect((await request(key + ".sha1", "PUT", "0".repeat(40))).status).toBe(400);
+  expect((await request(key + ".sha1", "PUT", sha1)).status).toBe(201);
+  expect(await (await request(key + ".sha1")).text()).toBe(sha1);
+}, 10_000);
+
+test("checks a SHA1 sidecar uploaded before the jar", async () => {
+  const key = "/releases/dev/example/early/1.0/early-1.0.jar";
+  const bytes = "fixture";
+  expect((await request(key + ".sha1", "PUT", "0".repeat(40))).status).toBe(201);
+  expect((await request(key, "PUT", bytes)).status).toBe(400);
+  const sha1 = createHash("sha1").update(bytes).digest("hex");
+  expect((await request(key + ".sha1", "PUT", sha1)).status).toBe(201);
+  expect((await request(key, "PUT", bytes)).status).toBe(201);
+});
