@@ -99,6 +99,7 @@ export class ArtifactCoordinator extends DurableObject<Env> {
       await this.env.DB.batch([
         this.env.DB.prepare("DELETE FROM versions WHERE repo = 'sandbox'"),
         this.env.DB.prepare("DELETE FROM files WHERE repo = 'sandbox'"),
+        this.env.DB.prepare("DELETE FROM metadata_rebuilds WHERE repo = 'sandbox'"),
         audit(this.env, "sandbox.wiped", "jarshelf", "sandbox"),
       ]);
       await this.adjustQuota("sandbox/", -bytes);
@@ -254,6 +255,8 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     if (coords && !checksum && !metadata) {
       statements.push(this.env.DB.prepare("INSERT OR IGNORE INTO versions VALUES (?, ?, ?, ?)")
         .bind(repo, coords.artifactPath, coords.version, Date.now()));
+      statements.push(this.env.DB.prepare(`INSERT OR IGNORE INTO metadata_rebuilds
+        SELECT ?, ?, ? WHERE changes() > 0`).bind(repo, coords.artifactPath, Date.now()));
     }
     const results = await this.env.DB.batch(statements);
     if (coords && results[2]?.meta.changes) await this.writeMetadata(repo, coords.artifactPath);
@@ -316,11 +319,10 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
 
     if (old?.customMetadata?.uploader !== "jarshelf") await this.clearSidecars(key);
-    if (xml === undefined) {
-      if (!old) return;
+    if (xml === undefined && old) {
       await this.env.STORAGE.delete(key);
       await this.adjustQuota(key, -old.size);
-    } else {
+    } else if (xml !== undefined) {
       const result = await this.storedWrite(key, xml, new TextEncoder().encode(xml).length, "jarshelf", false);
       if (!result) {
         await audit(this.env, "quota.exceeded", "jarshelf", key).run();
@@ -330,6 +332,7 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     await this.ctx.storage.put("metadataWrittenAt", Date.now());
     await this.env.DB.batch([
       this.env.DB.prepare("DELETE FROM files WHERE key = ?").bind(key),
+      this.env.DB.prepare("DELETE FROM metadata_rebuilds WHERE repo = ? AND artifact_path = ?").bind(repo, path),
       audit(this.env, "metadata.rebuilt", "jarshelf", key),
     ]);
   }

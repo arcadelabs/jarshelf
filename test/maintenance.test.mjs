@@ -66,3 +66,16 @@ test("retention keeps the newest timestamped build and its indexed version", asy
   expect((await get(base + "3.jar")).status).toBe(404);
   expect((await get(metadata)).status).toBe(404);
 }, 8000);
+
+test("the hourly run repairs metadata after a committed upload", async () => {
+  const base = "/releases/dev/jarshelf/repair/";
+  const key = base + "1.0/repair-1.0.jar";
+  const failed = await put(key, "artifact");
+  expect(failed.status).toBe(500);
+  expect(await failed.text()).toBe("Repository request failed");
+  expect(await (await get(key)).text()).toBe("artifact");
+  expect((await get(base + "maven-metadata.xml")).status).toBe(404);
+
+  expect(await (await get("/fixture-hourly")).json()).toEqual({ remaining: 0 });
+  expect(await (await get(base + "maven-metadata.xml")).text()).toContain("<release>1.0</release>");
+});

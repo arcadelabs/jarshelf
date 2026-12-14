@@ -11,6 +11,7 @@ export const segmentLimit = 255;
 export const pathLimit = 1024;
 export const directoryPageSize = 200;
 export const metadataWriteInterval = 1000;
+export const metadataRebuildBatch = 10;
 export const tokenBytes = 32;
 export const authWindow = 10 * 60_000;
 export const authFailureLimit = 20;

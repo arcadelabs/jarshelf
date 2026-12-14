@@ -1,5 +1,26 @@
 import worker from "../../src/worker";
-export { ArtifactCoordinator, Counters } from "../../src/worker";
+import { ArtifactCoordinator as Coordinator } from "../../src/worker";
+import { hourly } from "../../src/repo/cron";
+export { Counters } from "../../src/worker";
+
+export class ArtifactCoordinator extends Coordinator {
+  constructor(ctx: DurableObjectState, env: Env) {
+    let fail = true;
+    super(ctx, { ...env, STORAGE: new Proxy(env.STORAGE, {
+      get(bucket, name) {
+        if (name === "put") return (key: string, body: string, options: R2PutOptions) => {
+          if (fail && key === "releases/dev/jarshelf/repair/maven-metadata.xml") {
+            fail = false;
+            throw new Error("Injected metadata write failure");
+          }
+          return bucket.put(key, body, options);
+        };
+        const value = Reflect.get(bucket, name);
+        return typeof value === "function" ? value.bind(bucket) : value;
+      },
+    }) });
+  }
+}
 
 const original = globalThis.fetch;
 globalThis.fetch = (async (input, init) => {
@@ -24,6 +45,11 @@ globalThis.fetch = (async (input, init) => {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const url = new URL(request.url);
+    if (url.pathname === "/fixture-hourly") {
+      await hourly(env, Date.now());
+      const remaining = await env.DB.prepare("SELECT COUNT(*) AS count FROM metadata_rebuilds").first("count");
+      return Response.json({ remaining });
+    }
     if (url.pathname === "/fixture-flush") {
       await env.COUNTERS.getByName("downloads").flushDownloads();
       await env.ARTIFACTS.getByName("releases/dev/jarshelf/widget").flushNotices(Date.now() + 60_000);

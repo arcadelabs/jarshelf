@@ -1,10 +1,28 @@
-import { auditDays, dayMs } from "../config";
+import { audit } from "../audit";
+import { auditDays, dayMs, metadataRebuildBatch } from "../config";
 import { retainSnapshots } from "./retention";
+
+async function rebuildMetadata(env: Env, now: number) {
+  const { results } = await env.DB.prepare(`SELECT repo, artifact_path FROM metadata_rebuilds
+    ORDER BY queued_at LIMIT ?`).bind(metadataRebuildBatch).all<{ repo: string; artifact_path: string }>();
+  for (const { repo, artifact_path: path } of results) {
+    const name = env.DEMO_MODE === "true" && repo === "sandbox" ? "demo/sandbox" : repo + "/" + path;
+    try {
+      await env.ARTIFACTS.getByName(name).rebuild(repo, path);
+    } catch {
+      await env.DB.batch([
+        env.DB.prepare("UPDATE metadata_rebuilds SET queued_at = ? WHERE repo = ? AND artifact_path = ?").bind(now, repo, path),
+        audit(env, "metadata.retry_failed", "jarshelf", repo + "/" + path),
+      ]);
+    }
+  }
+}
 
 export async function hourly(env: Env, now: number) {
   if (env.DEMO_MODE === "true") await env.ARTIFACTS.getByName("demo/sandbox").wipeSandbox();
   await env.COUNTERS.getByName("downloads").flushDownloads();
   await env.COUNTERS.getByName("quota").recount();
+  await rebuildMetadata(env, now);
   await retainSnapshots(env, now);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE at < ? ORDER BY at LIMIT 1000)")
