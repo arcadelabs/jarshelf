@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { snapshotMetadata } from "../src/maven/metadata";
 import { repoPath } from "../src/maven/path";
 import { compareVersions } from "../src/maven/version";
 
@@ -42,4 +43,18 @@ test("decodes a valid key once and enforces segment and path bounds", () => {
     const encoded = octet.toString(16).padStart(2, "0");
     expect(Boolean(repoPath(`/releases/a%${encoded}z/fixture.jar`))).toBe(shouldPass);
   }
+});
+
+test("snapshot metadata picks the highest numbered build and the latest file per classifier", async () => {
+  const version = "2.0-SNAPSHOT";
+  const prefix = "snapshots/dev/example/widget/" + version + "/widget-2.0-20261214.103000-";
+  const results = ["10.jar.sha1", "9-sources.jar", "9.jar", "10.jar"].map((file, i) => ({
+    key: prefix + file, uploaded_at: Date.UTC(2026, 11, 14, 10, 31, 4 - i),
+  }));
+  const DB = { prepare: () => ({ bind: () => ({ all: async () => ({ results }) }) }) };
+  const xml = await snapshotMetadata({ DB } as unknown as Env, "snapshots", "dev/example/widget", version);
+  expect(xml).toContain("<buildNumber>10</buildNumber>");
+  expect(xml).toContain("<extension>jar</extension><value>2.0-20261214.103000-10</value>");
+  expect(xml).toContain("<classifier>sources</classifier><extension>jar</extension><value>2.0-20261214.103000-9</value>");
+  expect(xml?.match(/<snapshotVersion>/g)).toHaveLength(2);
 });

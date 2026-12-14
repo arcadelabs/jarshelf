@@ -3,15 +3,18 @@ import { auditDays, dayMs, metadataRebuildBatch } from "../config";
 import { retainSnapshots } from "./retention";
 
 async function rebuildMetadata(env: Env, now: number) {
-  const { results } = await env.DB.prepare(`SELECT repo, artifact_path FROM metadata_rebuilds
-    ORDER BY queued_at LIMIT ?`).bind(metadataRebuildBatch).all<{ repo: string; artifact_path: string }>();
-  for (const { repo, artifact_path: path } of results) {
+  const { results } = await env.DB.prepare(`SELECT repo, artifact_path, '' AS version, queued_at FROM metadata_rebuilds
+    UNION ALL SELECT repo, artifact_path, version, queued_at FROM snapshot_metadata_rebuilds
+    ORDER BY queued_at LIMIT ?`).bind(metadataRebuildBatch).all<{ repo: string; artifact_path: string; version: string }>();
+  for (const { repo, artifact_path: path, version } of results) {
     const name = env.DEMO_MODE === "true" && repo === "sandbox" ? "demo/sandbox" : repo + "/" + path;
     try {
-      await env.ARTIFACTS.getByName(name).rebuild(repo, path);
+      await env.ARTIFACTS.getByName(name).rebuild(repo, path, version);
     } catch {
       await env.DB.batch([
-        env.DB.prepare("UPDATE metadata_rebuilds SET queued_at = ? WHERE repo = ? AND artifact_path = ?").bind(now, repo, path),
+        version
+          ? env.DB.prepare("UPDATE snapshot_metadata_rebuilds SET queued_at = ? WHERE repo = ? AND artifact_path = ? AND version = ?").bind(now, repo, path, version)
+          : env.DB.prepare("UPDATE metadata_rebuilds SET queued_at = ? WHERE repo = ? AND artifact_path = ?").bind(now, repo, path),
         audit(env, "metadata.retry_failed", "jarshelf", repo + "/" + path),
       ]);
     }

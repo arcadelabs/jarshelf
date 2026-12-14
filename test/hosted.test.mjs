@@ -87,19 +87,21 @@ test("rejects a checksum mismatch and clears the file and metadata entry", async
   expect((await request("/releases/dev/example/checksum/maven-metadata.xml")).status).toBe(404);
 }, 8000);
 
-test("replaces snapshot metadata and its checksums on a second upload", async () => {
+test("rebuilds snapshot metadata and its checksums from two timestamped uploads", async () => {
   const snapshot = "/snapshots/dev/example/widget/2.0-SNAPSHOT/";
-  const artifact = snapshot + "widget-2.0-20261214.103000-1.jar";
-  expect((await request(artifact, "PUT", "jar")).status).toBe(201);
   const key = snapshot + "maven-metadata.xml";
   for (const build of [1, 2]) {
-    const content = `<metadata><buildNumber>${build}</buildNumber></metadata>`;
-    expect((await request(key, "PUT", content)).status).toBe(201);
-    const md5 = createHash("md5").update(content).digest("hex");
-    expect((await request(key + ".md5", "PUT", md5)).status).toBe(201);
-    expect(await (await request(key)).text()).toBe(content);
+    const value = `2.0-20261214.103000-${build}`;
+    expect((await request(snapshot + "widget-" + value + ".jar", "PUT", "jar")).status).toBe(201);
+    expect((await request(key, "PUT", "<metadata>client</metadata>")).status).toBe(201);
+    expect((await request(key + ".md5", "PUT", "0".repeat(32))).status).toBe(201);
+    const generated = await (await request(key)).text();
+    expect(generated).toContain(`<buildNumber>${build}</buildNumber>`);
+    expect(generated).toContain(`<value>${value}</value>`);
+    expect(generated).not.toContain("client");
+    expect(await (await request(key + ".md5")).text()).toBe(createHash("md5").update(generated).digest("hex"));
   }
-});
+}, 8000);
 
 test("invalid paths fail before repository lookup", async () => {
   const badPaths = [

@@ -4,7 +4,7 @@ import { DurableObject } from "cloudflare:workers";
 import { audit } from "../audit";
 import { hex } from "../auth/token";
 import { checksumTextLimit, inlineChecksumLimit, metadataWriteInterval, sandboxStorageLimit, sandboxUploadLimit, storageLimit, uploadLimit } from "../config";
-import { artifactMetadata } from "../maven/metadata";
+import { artifactMetadata, snapshotMetadata } from "../maven/metadata";
 import { checksumSuffix, coordinates } from "../maven/path";
 import { contentType } from "./download";
 
@@ -50,8 +50,15 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     return this.serialize(() => this.mutate(request));
   }
 
-  rebuild(repo: string, artifact: string) {
-    return this.serialize(() => this.writeMetadata(repo, artifact));
+  rebuild(repo: string, artifact: string, version?: string) {
+    return this.serialize(async () => {
+      await this.writeMetadata(repo, artifact, version);
+      if (version !== undefined) return;
+      const { results } = await this.env.DB.prepare(`SELECT version FROM versions
+        WHERE repo = ? AND artifact_path = ? AND version GLOB '*-SNAPSHOT'`)
+        .bind(repo, artifact).all<{ version: string }>();
+      for (const snapshot of results) await this.writeMetadata(repo, artifact, snapshot.version);
+    });
   }
 
   alarm() {
@@ -82,7 +89,7 @@ export class ArtifactCoordinator extends DurableObject<Env> {
         this.env.DB.prepare("DELETE FROM files WHERE key IN (SELECT value FROM json_each(?))").bind(JSON.stringify(plan.old)),
         audit(this.env, "snapshots.retained", "jarshelf", `${repo}/${artifact}/${version}`),
       ]);
-      await this.writeMetadata(repo, artifact);
+      await this.writeMetadata(repo, artifact, version);
       return true;
     });
   }
@@ -104,6 +111,7 @@ export class ArtifactCoordinator extends DurableObject<Env> {
         this.env.DB.prepare("DELETE FROM versions WHERE repo = 'sandbox'"),
         this.env.DB.prepare("DELETE FROM files WHERE repo = 'sandbox'"),
         this.env.DB.prepare("DELETE FROM metadata_rebuilds WHERE repo = 'sandbox'"),
+        this.env.DB.prepare("DELETE FROM snapshot_metadata_rebuilds WHERE repo = 'sandbox'"),
         audit(this.env, "sandbox.wiped", "jarshelf", "sandbox"),
       ]);
       await this.adjustQuota("sandbox/", -bytes);
@@ -130,6 +138,7 @@ export class ArtifactCoordinator extends DurableObject<Env> {
       audit(this.env, "version.deleted", actor, prefix.slice(0, -1)),
     ]);
     await this.writeMetadata(repo, artifact);
+    if (version.endsWith("-SNAPSHOT")) await this.writeMetadata(repo, artifact, version);
     return true;
   }
 
@@ -230,7 +239,11 @@ export class ArtifactCoordinator extends DurableObject<Env> {
 
     const length = uploadSize(request, this.sandbox(key) ? sandboxUploadLimit : uploadLimit);
     if (length instanceof Response) return length;
-    if (metadata && !coords) {
+    if (metadata && coords) {
+      await audit(this.env, "metadata.accepted", actor, key).run();
+      return new Response(null, { status: 201 });
+    }
+    if (metadata) {
       const path = item.slice(0, -1).join("/");
       const indexed = await this.env.DB.prepare(
         "SELECT 1 FROM versions WHERE repo = ? AND artifact_path = ? LIMIT 1",
@@ -317,9 +330,13 @@ export class ArtifactCoordinator extends DurableObject<Env> {
         .bind(repo, coords.artifactPath, coords.version, Date.now()));
       statements.push(this.env.DB.prepare(`INSERT OR IGNORE INTO metadata_rebuilds
         SELECT ?, ?, ? WHERE changes() > 0`).bind(repo, coords.artifactPath, Date.now()));
+      if (coords.snapshot) statements.push(this.env.DB.prepare(
+        "INSERT OR IGNORE INTO snapshot_metadata_rebuilds VALUES (?, ?, ?, ?)",
+      ).bind(repo, coords.artifactPath, coords.version, Date.now()));
     }
     const results = await this.env.DB.batch(statements);
     if (coords && results[2]?.meta.changes) await this.writeMetadata(repo, coords.artifactPath);
+    if (coords?.snapshot && !checksum && !metadata) await this.writeMetadata(repo, coords.artifactPath, coords.version);
     await notifyLater(this.env, this.ctx.storage, repo, item, actor, object.size,
       request.headers.get("X-Jarshelf-Origin") ?? new URL(request.url).origin);
     return new Response(null, { status: 201 });
@@ -354,6 +371,9 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     if (coords && !coords.metadata && results.at(-1)?.meta.changes) {
       await this.writeMetadata(repo, coords.artifactPath);
     }
+    if (coords?.snapshot && !coords.metadata && !checksumSuffix.test(key)) {
+      await this.writeMetadata(repo, coords.artifactPath, coords.version);
+    }
     return true;
   }
 
@@ -370,11 +390,12 @@ export class ArtifactCoordinator extends DurableObject<Env> {
     ));
   }
 
-  private async writeMetadata(repo: string, path: string) {
-    const key = `${repo}/${path}/maven-metadata.xml`;
-    const xml = await artifactMetadata(this.env, repo, path);
+  private async writeMetadata(repo: string, path: string, version?: string) {
+    const key = `${repo}/${path}/${version ? version + "/" : ""}maven-metadata.xml`;
+    const xml = version ? await snapshotMetadata(this.env, repo, path, version) : await artifactMetadata(this.env, repo, path);
     const old = await this.env.STORAGE.head(key);
-    const previousWrite = await this.ctx.storage.get<number>("metadataWrittenAt") ?? 0;
+    const clockKey = version ? "metadataWrittenAt:" + key : "metadataWrittenAt";
+    const previousWrite = await this.ctx.storage.get<number>(clockKey) ?? 0;
     const delay = previousWrite + metadataWriteInterval - Date.now();
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
 
@@ -389,10 +410,12 @@ export class ArtifactCoordinator extends DurableObject<Env> {
         throw new Error("Storage quota rejected metadata rebuild");
       }
     }
-    await this.ctx.storage.put("metadataWrittenAt", Date.now());
+    await this.ctx.storage.put(clockKey, Date.now());
     await this.env.DB.batch([
       this.env.DB.prepare("DELETE FROM files WHERE key = ?").bind(key),
-      this.env.DB.prepare("DELETE FROM metadata_rebuilds WHERE repo = ? AND artifact_path = ?").bind(repo, path),
+      version
+        ? this.env.DB.prepare("DELETE FROM snapshot_metadata_rebuilds WHERE repo = ? AND artifact_path = ? AND version = ?").bind(repo, path, version)
+        : this.env.DB.prepare("DELETE FROM metadata_rebuilds WHERE repo = ? AND artifact_path = ?").bind(repo, path),
       audit(this.env, "metadata.rebuilt", "jarshelf", key),
     ]);
   }
