@@ -88,7 +88,7 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return;
   if (assets.includes(url.pathname + url.search)) {
-    e.respondWith(caches.open(name).then((cache) => cache.match(e.request)).then((cached) => cached || fetch(e.request)));
+    e.respondWith(fetch(e.request).catch(() => caches.match(e.request).then((cached) => cached || Response.error())));
   } else if (e.request.mode === "navigate" && url.pathname === "/") {
     e.respondWith(fetch(e.request).catch(() => new Response(${JSON.stringify(offline)}, {
       headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'self'; object-src 'none'" }
