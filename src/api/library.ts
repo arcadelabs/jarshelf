@@ -71,6 +71,24 @@ export async function search(env: Env, user: Token | null, query: string) {
   return Response.json({ results });
 }
 
+// Names the artifact and version a folder belongs to, so the dashboard can show how to depend on it.
+async function artifactAt(env: Env, target: Target, files: string[]) {
+  const path = target.item.join("/");
+  const parent = target.item.slice(0, -1).join("/");
+  const last = target.item.at(-1) ?? "";
+  const { results } = await env.DB.prepare(`SELECT artifact_path, version FROM versions
+    WHERE repo = ? AND (artifact_path = ? OR (artifact_path = ? AND version = ?))`)
+    .bind(target.repo, path, parent, last).all<{ artifact_path: string; version: string }>();
+  const exact = results.find((row) => row.artifact_path === parent);
+  if (exact) return { path: parent, version: last };
+  const newest = sortVersions(results).at(-1);
+  if (newest) return { path, version: newest.version };
+  // Proxied files have no version rows, so look for the POM a version folder always holds.
+  const pom = `${target.item.at(-2)}-${last.replace(/-SNAPSHOT$/, "")}`;
+  return target.item.length > 2 && files.some((name) => name.startsWith(pom) && name.endsWith(".pom")) ?
+    { path: parent, version: last } : null;
+}
+
 export async function library(env: Env, user: Token | null, url: URL, route: string, target: Target) {
   const repo = await env.DB.prepare("SELECT * FROM repos WHERE name = ?").bind(target.repo).first<ProxyRepo>();
   if (!repo || demoHides(env, repo)) return new Response("Repository not found", { status: 404 });
@@ -82,12 +100,14 @@ export async function library(env: Env, user: Token | null, url: URL, route: str
     const list = await env.STORAGE.list({
       prefix, delimiter: "/", limit: directoryPageSize, cursor: url.searchParams.get("cursor") || undefined,
     });
+    const files = list.objects.map((file) => ({
+      name: file.key.slice(prefix.length), size: file.size, uploaded: file.uploaded.getTime(),
+    }));
     return Response.json({
       folders: list.delimitedPrefixes.map((folder) => folder.slice(prefix.length, -1)).sort(),
-      files: list.objects.map((file) => ({
-        name: file.key.slice(prefix.length), size: file.size, uploaded: file.uploaded.getTime(),
-      })),
+      files,
       next: list.truncated ? list.cursor : null,
+      artifact: await artifactAt(env, target, files.map(({ name }) => name)),
     });
   }
 

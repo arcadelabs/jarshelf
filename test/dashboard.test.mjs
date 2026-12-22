@@ -75,6 +75,16 @@ test("an admin can create and revoke scoped tokens and edit repo settings", asyn
     method: "PUT", headers: { Authorization: "Bearer " + token }, body: "fixture",
   });
   expect(deployed.status).toBe(201);
+  const newer = await fetch(worker.url + "/releases/dev/jarshelf/sample/1.10/sample-1.10.pom", {
+    method: "PUT", headers: { Authorization: "Bearer " + token }, body: "fixture",
+  });
+  expect(newer.status).toBe(201);
+  const folder = async (path) => (await (await fetch(worker.url + "/api/browse?repo=releases&path=" + path)).json()).artifact;
+  expect(await folder("")).toBe(null);
+  expect(await folder("dev/jarshelf")).toBe(null);
+  expect(await folder("dev/jarshelf/sample")).toEqual({ path: "dev/jarshelf/sample", version: "1.10" });
+  expect(await folder("dev/jarshelf/sample/1.0")).toEqual({ path: "dev/jarshelf/sample", version: "1.0" });
+  expect((await post("version/delete", { repo: "releases", artifact: "dev/jarshelf/sample", version: "1.10" })).status).toBe(204);
   const listed = await fetch(worker.url + "/api/tokens", { headers: { Cookie: cookie } });
   expect(await listed.text()).not.toContain(token);
   expect((await post("tokens/revoke", { name: "publisher" })).status).toBe(204);

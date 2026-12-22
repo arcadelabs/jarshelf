@@ -238,6 +238,11 @@ main:focus{outline:none}
 .err:empty{display:none}
 .raw,.tok{overflow-wrap:anywhere}  .raw pre{white-space:pre-wrap;font:inherit}
 pre.raw{color:var(--fg2)}  pre.raw:not(.tok){white-space:pre}
+.tools{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:18px}  .tools .chip{height:40px}
+.stack[hidden]{display:none}
+.snip{display:grid;gap:8px}  .snip+.snip{margin-top:8px}
+.snip pre.raw{max-height:none;white-space:pre-wrap;word-break:break-all}
+.badge-row{margin-top:18px}
 .hits a{display:block;min-height:40px;padding:4px 0}
 .picker{display:grid;gap:8px}
 .picker label{display:flex;gap:8px;align-items:center;min-height:40px}

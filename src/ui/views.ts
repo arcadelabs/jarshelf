@@ -2,6 +2,7 @@ import { escapeMarkup as esc } from "../text";
 import { api, assetPath, hash, query } from "./client";
 import { breakable, button, copy, date, empty, field, fit, form, number, panel, size, title } from "./components";
 import { barcode, contents, crates, deploys, rack, type Upload } from "./shelf";
+import { snippets, type Dependency } from "./snippets";
 
 export type Viewer = { name: string | null; admin: boolean };
 export type Repo = {
@@ -72,23 +73,46 @@ ${stat(data.artifacts === 1 ? "Artifact" : "Artifacts", data.artifacts)}${stat(d
 
 export async function browseView(repo: string | undefined, path: string) {
   const { repos } = await api<{ repos: Repo[] }>("repositories");
-  if (!repo) return title("Browse") + tiles(repos);
+  if (!repo) {
+    const suggested = repos.find((item) => item.public && item.kind === "group") ?? repos.find((item) => item.public) ?? repos[0];
+    return title("Browse") + (suggested ? shelfWithUse(repos, suggested) : tiles(repos));
+  }
   const selected = repos.find((item) => item.name === repo);
   const breadcrumb = `<nav class="crumb" aria-label="Repository path"><a href="#/browse">Browse</a><span>/</span>
 <a href="${hash("browse", repo)}">${esc(repo)}</a>${path.split("/").filter(Boolean).map((part, index, all) =>
     `<span>/</span><a href="${hash("browse", repo, all.slice(0, index + 1).join("/"))}">${esc(part)}</a>`).join("")}</nav>`;
   if (selected?.kind === "group") {
-    return breadcrumb + title(repo) + tiles(repos.filter((item) => selected.members.includes(item.name)));
+    return breadcrumb + title(repo) + shelfWithUse(repos.filter((item) => selected.members.includes(item.name)), selected);
   }
-  const page = await browseFiles(repo, path);
+  const data = await listFolder(repo, path);
   const name = path.split("/").at(-1) || repo;
-  return breadcrumb + title(name) + `<div class="bento">${panel("Files", `<div data-file-table>${page}</div>`)}</div>`;
+  const use = snippets({ name: repo, public: selected?.public ?? false }, data.artifact ? coordinates(data.artifact.path, data.artifact.version) : undefined);
+  return breadcrumb + title(name) + `<div class="bento">${panel("Files", `<div data-file-table>${fileTable(repo, path, data)}</div>`, "c7")}
+${panel("Use " + (data.artifact?.version ?? repo), use, "c5")}</div>`;
 }
 
-export async function browseFiles(repo: string, path: string, cursor = "") {
-  const data = await api<{ folders: string[]; files: { name: string; size: number; uploaded: number }[]; next: string | null }>(
-    "browse?" + query({ repo, path, cursor }),
-  );
+function shelfWithUse(repos: Repo[], suggested: Repo) {
+  return `<div class="bento">${panel("Repositories", tiles(repos), "c7")}${panel("Use " + suggested.name, snippets(suggested), "c5")}</div>`;
+}
+
+function coordinates(path: string, version: string): Dependency {
+  const group = path.split("/");
+  const artifact = group.pop()!;
+  return { group: group.join("."), artifact, version };
+}
+
+type Folder = {
+  folders: string[]; files: { name: string; size: number; uploaded: number }[]; next: string | null;
+  artifact: { path: string; version: string } | null;
+};
+
+const listFolder = (repo: string, path: string, cursor = "") => api<Folder>("browse?" + query({ repo, path, cursor }));
+
+export async function browseFiles(repo: string, path: string, cursor: string) {
+  return fileTable(repo, path, await listFolder(repo, path, cursor));
+}
+
+function fileTable(repo: string, path: string, data: Folder) {
   const child = (name: string) => [path, name].filter(Boolean).join("/");
   const folders = data.folders.map((name) => `<tr><td><a class="click-name linkid" href="${hash("browse", repo, child(name))}">${esc(name)}/</a></td>
 <td class="r">Folder</td><td class="r hm"></td></tr>`);
@@ -119,27 +143,17 @@ export async function artifactView(repo: string, path: string, chosen: string | 
     versions: { version: string; deployed_at: number }[]; canManage: boolean; public: boolean; admin: boolean;
     stats: { totals: Record<string, number>; daily: number[] };
   }>("artifact?" + query({ repo, path }));
-  const group = path.split("/");
-  const artifact = group.pop()!;
-  const groupId = group.join(".");
   const selected = data.versions.find((row) => row.version === chosen)?.version ?? data.versions[0].version;
-  const display = (label: string, text: string) =>
-    `<div class="stack"><div class="wrap split"><h3 class="section-h">${label}</h3>${copy(text)}</div><pre class="raw">${esc(text)}</pre></div>`;
-  const snippets = [
-    display("Maven", `<dependency>\n  <groupId>${groupId}</groupId>\n  <artifactId>${artifact}</artifactId>\n  <version>${selected}</version>\n</dependency>`),
-    display("Gradle Kotlin", `implementation("${groupId}:${artifact}:${selected}")`),
-    display("Gradle Groovy", `implementation '${groupId}:${artifact}:${selected}'`),
-    display("sbt", `libraryDependencies += "${groupId}" % "${artifact}" % "${selected}"`),
-  ].join("");
+  const dependency = coordinates(path, selected);
   const badge = location.origin + "/api/badge/latest/" + assetPath(repo + "/" + path);
   const versions = `<table class="tbl ver-tbl"><thead><tr><th scope="col">Version</th><th scope="col">Downloads</th><th scope="col" class="r">Actions</th></tr></thead>
 <tbody>${data.versions.map((row) => `<tr><td><a class="click-name linkid" href="${artifactHref(repo, path)}?v=${encodeURIComponent(row.version)}"${row.version === selected ? ' aria-current="true"' : ""}>${esc(row.version)}</a></td>
 <td>${number(data.stats.totals[row.version] ?? 0)}</td><td class="r"><a class="mini" href="${hash("browse", repo, path + "/" + row.version)}">Files</a>
 ${data.canManage ? `<button class="mini danger" data-action="delete-version" data-repo="${esc(repo)}" data-path="${esc(path)}" data-version="${esc(row.version)}">Delete<span class="sr"> ${esc(row.version)}</span></button>` : ""}</td></tr>`).join("")}</tbody></table>`;
   return `<nav class="crumb" aria-label="Repository path"><a href="#/browse">Browse</a><span>/</span><a href="${hash("browse", repo)}">${esc(repo)}</a></nav>
-${title(artifact)}<p class="lede">${esc(groupId)}</p>
+${title(dependency.artifact)}<p class="lede">${esc(dependency.group)}</p>
 <div class="bento">${panel("Versions", versions, "c7", data.admin ? `<button class="mini" data-action="rebuild" data-repo="${esc(repo)}" data-path="${esc(path)}">Rebuild metadata</button>` : "")}
-${panel("Use " + selected, `<div class="stack">${snippets}${data.public ? `<div class="wrap"><img class="badge" src="${esc(badge)}" alt="Latest public version" height="20">${copy(`![Latest version](${badge})`, "Copy badge")}</div>` : ""}</div>`, "c5 r2")}
+${panel("Use " + selected, `${snippets({ name: repo, public: data.public }, dependency)}${data.public ? `<div class="wrap badge-row"><img class="badge" src="${esc(badge)}" alt="Latest public version" height="20">${copy(`![Latest version](${badge})`, "Copy badge")}</div>` : ""}`, "c5 r2")}
 ${panel("Downloads · 30 days", sparkline(data.stats.daily), "c7")}</div>`;
 }
 

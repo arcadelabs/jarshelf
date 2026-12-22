@@ -28,6 +28,6 @@ https://repo.example.com/api/badge/latest/releases/dev/example/widget
 
 ## Dashboard
 
-The dashboard fetches JSON through `/api/overview`, `/api/repositories`, `/api/browse`, `/api/file`, `/api/artifact`, `/api/search`, `/api/tokens`, and `/api/settings`. Use `repo` and `path` query parameters for browse, file and artifact requests. Search uses `q`. The dashboard sends a signed cookie and includes `x-csrf` on writes.
+The dashboard fetches JSON through `/api/overview`, `/api/repositories`, `/api/browse`, `/api/file`, `/api/artifact`, `/api/search`, `/api/tokens`, and `/api/settings`. Use `repo` and `path` query parameters for browse, file and artifact requests. Search uses `q`. Browse also returns `artifact` with a `path` and `version` when the folder belongs to one, and `null` otherwise. The dashboard sends a signed cookie and includes `x-csrf` on writes.
 
 `GET /api/health` returns the version and D1 and R2 status. An unavailable binding returns `503`.

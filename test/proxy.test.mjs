@@ -77,3 +77,11 @@ test("group proxy members fill through separate repo shards", async () => {
   expect(hit.status).toBe(200);
   expect(hit.headers.get("x-fixture-proxy-shards")).toBe("proxy-cache:central,proxy-cache:second");
 });
+
+test("a cached version folder names its artifact", async () => {
+  const folder = "dev/fixture/sample/2.0";
+  await (await get(`/second/${folder}/sample-2.0.pom`)).text();
+  const artifact = async (path) => (await (await get("/api/browse?repo=second&path=" + path)).json()).artifact;
+  expect(await artifact(folder)).toEqual({ path: "dev/fixture/sample", version: "2.0" });
+  expect(await artifact("dev/fixture/sample")).toBe(null);
+});

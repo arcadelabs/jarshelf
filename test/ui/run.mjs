@@ -156,6 +156,25 @@ try {
     checks[current] = "pass";
     console.log(`${viewport[0]} px: ${pages.length} pages rendered without page overflow`);
   }
+  current = "Snippets on every browse level";
+  const shown = () => js(`[...document.querySelectorAll("[data-tool-body]:not([hidden]) pre")].map((item) => item.textContent)`);
+  await navigate("/#/browse");
+  await waitFor("h1", "Browse");
+  assert.deepEqual(await shown(), [`<repository>\n  <id>jarshelf-public</id>\n  <url>${worker.url}/public</url>\n</repository>`]);
+  await navigate("/#/browse/releases/dev");
+  await waitFor("h1", "dev");
+  assert.equal((await shown()).length, 1);
+  await js(`document.querySelector('[data-tool=kotlin]').click()`);
+  const repository = `maven("${worker.url}/releases")`;
+  const dependency = `implementation("dev.jarshelf:widget:1.0")`;
+  assert.deepEqual(await shown(), [repository]);
+  for (const [path, heading] of [["browse/releases/dev/jarshelf/widget", "widget"], ["browse/releases/dev/jarshelf/widget/1.0", "1.0"], ["artifact/releases/dev/jarshelf/widget", "widget"]]) {
+    await navigate("/#/" + path);
+    await waitFor("h1", heading);
+    await waitFor("#view", dependency);
+    assert.deepEqual(await shown(), [repository, dependency], path);
+  }
+  checks[current] = "pass";
   current = "Keyboard, search and same-origin requests";
   await navigate("/?keyboard=1");
   await waitFor("h1", "Overview");

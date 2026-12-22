@@ -8,6 +8,7 @@ import {
   repositoriesView, settingsView, tokensView,
 } from "./views";
 import type { Repo, TokenRow, Viewer } from "./views";
+import { chooseTool } from "./snippets";
 
 const view = document.querySelector<HTMLElement>("#view")!;
 const sheet = document.querySelector<HTMLElement>("#sheet")!;
@@ -191,6 +192,7 @@ async function act(el: HTMLElement) {
   const { action, repo, path, token, version: release } = el.dataset;
   switch (action) {
     case "retry": return render();
+    case "tool": return chooseTool(view, el.dataset.tool!);
     case "edit-repo": {
       const { repos } = await api<{ repos: Repo[] }>("repositories");
       return openSheet(repo ? "Edit repository" : "New repository", repositoryForm(repos, repos.find(({ name }) => name === repo)));
