@@ -38,7 +38,7 @@ Administration is available in the dashboard. The **Limits and retention** card 
 
 ## Deployment environments
 
-The Deploy button uses the default config. It provisions bindings, then runs the package's `deploy` script. That script applies remote D1 migrations before uploading the Worker. For manual deployment, provision and wire up D1 and configure the required secrets first.
+The Deploy button uses the default config. It provisions bindings, then runs the package's `deploy` script. That script applies remote D1 migrations before uploading the Worker. For manual deployment, provision and wire up D1 and configure the required secrets first. To move to a new version later, see [Updating](updating.md).
 
 The `production` and `demo` Wrangler environments have different Worker names and resource bindings. The included domains belong to ArcadeLabs. Set your own hostname before using an environment. `npm run deploy -- --env production` selects the production resources. The demo mode creates a small fixture repo and a public sandbox. It disables proxying and outbound webhooks. Use a different Cloudflare account when you need its request allowance isolated.
 

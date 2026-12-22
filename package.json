@@ -17,6 +17,7 @@
     "dev": "wrangler dev",
     "db:local": "wrangler d1 migrations apply DB --local",
     "deploy": "node scripts/deploy.mjs",
+    "update": "node scripts/update.mjs",
     "typecheck": "wrangler types --strict-vars=false && tsc --noEmit && tsc -p tsconfig.ui.json",
     "test": "vitest run --maxWorkers=3",
     "compat": "node test/compat/verify.mjs",

@@ -147,6 +147,7 @@ You can also use a Reposilite repository URL as the source. Existing files are s
 | Page | Covers |
 | --- | --- |
 | [Configuration](docs/configuration.md) | Local development, Worker secrets, repos and groups, deployment environments |
+| [Updating](docs/updating.md) | Getting a new version, rollback, automatic deploys |
 | [API](docs/api.md) | Maven protocol, latest-version endpoints, badges, health check |
 | [Security](docs/security.md) | Tokens, sessions, path checks, audit log, outbound webhooks |
 | [Limits](docs/limits.md) | Checksums and the free-plan account budgets |
