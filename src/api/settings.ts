@@ -51,18 +51,23 @@ export function discordURL(env: Env) {
 export async function testDiscord(env: Env, actor: string) {
   const url = discordURL(env);
   if (!url || env.DEMO_MODE === "true") return new Response("Discord webhook isn't configured", { status: 409 });
-  let sent = false;
+  let status = 0;
   try {
     const response = await fetch(url.href, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(proxyTimeout),
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(proxyTimeout),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content: "Jarshelf webhook test", allowed_mentions: { parse: [] } }),
     });
-    sent = response.ok;
+    status = response.status;
     await response.body?.cancel();
-  } catch {
-    sent = false;
+  } catch (error) {
+    console.error("Discord test failed", error instanceof Error ? error.name : "Error");
   }
+  const sent = status >= 200 && status < 300;
   await audit(env, sent ? "discord.test" : "discord.failed", actor).run();
-  return sent ? new Response(null, { status: 204 }) : new Response("Discord didn't accept the message", { status: 502 });
+  if (sent) return new Response(null, { status: 204 });
+  const reason = !status ? "Couldn't reach Discord"
+    : status === 401 || status === 404 ? "Discord doesn't know this webhook. Create a new one and update DISCORD_WEBHOOK_URL"
+    : `Discord returned HTTP ${status}`;
+  return new Response(reason, { status: 502 });
 }

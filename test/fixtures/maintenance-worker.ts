@@ -2,6 +2,7 @@ import worker from "../../src/worker";
 import { ArtifactCoordinator as Coordinator, Counters as LiveCounters } from "../../src/worker";
 import { deliverNotices, notifyLater } from "../../src/repo/deploy-notice";
 import { hourly } from "../../src/repo/cron";
+import { testDiscord } from "../../src/api/settings";
 import { dayMs, demoDailyRequests } from "../../src/config";
 
 export class Counters extends LiveCounters {
@@ -52,7 +53,10 @@ const original = globalThis.fetch;
 globalThis.fetch = (async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
   if (url.hostname === "discord.com") {
+    new Request(url, init); // workerd rejects fetch options it doesn't support here
+    if (url.pathname.endsWith("/gone")) return new Response(null, { status: 404 });
     const event = JSON.parse(String(init?.body));
+    if (event.content === "Jarshelf webhook test") return new Response(null, { status: 204 });
     return new Response(null, { status: event.embeds?.[0]?.title === "dev.jarshelf:widget:1.0" ? 204 : 400 });
   }
   if (url.hostname === "webhook.example.com") {
@@ -96,6 +100,10 @@ export default {
     if (url.pathname === "/fixture-discord-failure") {
       const stub = env.ARTIFACTS.getByName("releases/dev/jarshelf/rejected") as DurableObjectStub<ArtifactCoordinator>;
       return Response.json(await stub.discordFailure(url.origin));
+    }
+    if (url.pathname === "/fixture-discord-test") {
+      const hook = url.searchParams.get("hook") ?? "fixture";
+      return testDiscord({ ...env, DISCORD_WEBHOOK_URL: "https://discord.com/api/webhooks/123/" + hook } as Env, "fixture");
     }
     if (url.pathname === "/fixture-flush") {
       await env.COUNTERS.getByName("downloads").flushDownloads();

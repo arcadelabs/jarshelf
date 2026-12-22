@@ -95,3 +95,10 @@ test("Discord waits 30 seconds and audits one failure for the deploy", async () 
     before: [], after: [{ action: "discord.failed" }],
   });
 });
+
+test("the Discord test message goes out and a deleted webhook says so", async () => {
+  expect((await get("/fixture-discord-test")).status).toBe(204);
+  const gone = await get("/fixture-discord-test?hook=gone");
+  expect(gone.status).toBe(502);
+  expect(await gone.text()).toContain("Discord doesn't know this webhook");
+});
