@@ -63,7 +63,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 .htitle h1{font:800 clamp(1.7rem,7.4vw,2.7rem)/.9 var(--head);letter-spacing:-.03em;text-transform:uppercase}
 .htitle .old{font:800 clamp(1.25rem,5.4vw,2rem)/1 var(--head);letter-spacing:-.02em;color:var(--red);white-space:nowrap;text-align:right}
 .htitle .old small{display:block;font:500 10px var(--mono);letter-spacing:.12em;color:var(--fg3);margin-top:6px;text-transform:uppercase}
-.lede{color:var(--fg2);font-size:12.5px;letter-spacing:.01em;max-width:58ch;text-wrap:pretty;line-height:1.6;overflow-wrap:anywhere}
+.lede{color:var(--fg2);font-size:12.5px;letter-spacing:.01em;max-width:58ch;text-wrap:pretty;line-height:1.6;overflow-wrap:anywhere}  .lede.red{color:var(--red)}
 .ptitle{font:800 clamp(2.4rem,11vw,4.4rem)/.88 var(--head);letter-spacing:-.04em;text-transform:uppercase;margin:6px 0 10px;text-wrap:balance;overflow-wrap:anywhere}
 .ptitle.fit-m{font-size:clamp(1.7rem,8vw,4.4rem)}  .ptitle.fit-s{font-size:clamp(1.15rem,5.3vw,3.4rem)}
 .crumb{display:flex;gap:8px;align-items:center;color:var(--fg3);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;margin-bottom:6px}
@@ -121,6 +121,7 @@ a.jar:hover svg,a.jar:focus-visible svg{translate:0 -10px}  a.jar:hover .glass,a
 .ships li{padding:6px 0 10px;box-shadow:0 -1px 0 var(--line)}  .ships li:first-child{box-shadow:none;padding-top:0}
 .ships a{display:block;padding:10px 0 4px;min-height:40px;font-size:12.5px;letter-spacing:.01em;color:var(--fg2);overflow-wrap:anywhere}  .ships a:hover{color:var(--fg)}
 .ships .k{display:flex;flex-wrap:wrap;gap:2px 14px;color:var(--fg3);font-size:11px;letter-spacing:.01em}  .ships .k span{overflow-wrap:anywhere}
+.release{font:800 34px/1 var(--head);letter-spacing:-.03em;overflow-wrap:anywhere}
 
 .tbl{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11.5px}
 .tbl th{color:var(--fg3);font-weight:400;font-size:10px;letter-spacing:.12em;text-transform:uppercase;text-align:left;padding:0 0 8px}

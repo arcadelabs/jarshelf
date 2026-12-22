@@ -1,10 +1,31 @@
 import { audit } from "../audit";
-import { apiPageSize, proxyTimeout, snapshotBuilds, snapshotDays, storageLimit } from "../config";
+import { apiPageSize, project, proxyTimeout, snapshotBuilds, snapshotDays, storageLimit } from "../config";
+
+async function latestVersion(env: Env) {
+  if (env.DEMO_MODE === "true") return null;
+  try {
+    // Workers rejects redirect: "error" with a TypeError.
+    const response = await fetch("https://registry.npmjs.org/jarshelf/latest", {
+      redirect: "manual", signal: AbortSignal.timeout(2000), cf: { cacheTtl: 3600, cacheEverything: true },
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    const { version } = await response.json() as { version?: unknown };
+    return typeof version === "string" && /^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(version) ? version : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function getSettings(env: Env) {
-  const [settings, log] = await env.DB.batch<Record<string, unknown>>([
-    env.DB.prepare("SELECT name, value FROM settings WHERE name IN ('storage_limit', 'snapshot_builds', 'snapshot_days')"),
-    env.DB.prepare("SELECT * FROM audit ORDER BY id DESC LIMIT ?").bind(apiPageSize),
+  const [[settings, log], latest] = await Promise.all([
+    env.DB.batch<Record<string, unknown>>([
+      env.DB.prepare("SELECT name, value FROM settings WHERE name IN ('storage_limit', 'snapshot_builds', 'snapshot_days')"),
+      env.DB.prepare("SELECT * FROM audit ORDER BY id DESC LIMIT ?").bind(apiPageSize),
+    ]),
+    latestVersion(env),
   ]);
   return Response.json({
     settings: {
@@ -13,6 +34,8 @@ export async function getSettings(env: Env) {
     },
     audit: log.results,
     discord: Boolean(discordURL(env)),
+    version: project.version,
+    latest,
   });
 }
 

@@ -178,6 +178,7 @@ export async function settingsView(viewer: Viewer) {
   const data = await api<{
     settings: Record<string, string>; discord: boolean;
     audit: { action: string; at: number; actor: string | null; target: string | null }[];
+    version?: string; latest?: string | null;
   }>("settings");
   const settings = form("settings",
     field("Storage cap in bytes", "storage_limit", data.settings.storage_limit, 'type="number" min="1" required') +
@@ -188,8 +189,23 @@ export async function settingsView(viewer: Viewer) {
 ${data.discord ? button("Send test message", "discord") : ""}</div>`;
   const audit = data.audit.map((entry) => `<div class="l wide"><span class="t">${esc(date(entry.at))}</span>
 <span class="k">${esc(entry.action)}</span><span class="s">${esc(entry.actor ?? "")} ${esc(entry.target ?? "")}</span></div>`).join("");
-  return title("Settings") + `<div class="bento">${panel("Limits and retention", settings, "c5")}${panel("Discord", discord, "c7")}
+  return title("Settings") + `<div class="bento">${panel("Limits and retention", settings, "c5 r2")}${panel("Version", versionStatus(data.version, data.latest), "c7")}${panel("Discord", discord, "c7")}
 ${panel("Audit log", audit ? `<div class="log">${audit}</div>` : empty("No entries yet."))}</div>`;
+}
+
+// Compares release numbers only, so 0.10.0 beats 0.9.1.
+function newer(latest: string, running: string) {
+  const parts = (value: string) => value.replace(/^v/, "").split(/[-+]/)[0].split(".").map((part) => Number.parseInt(part, 10) || 0);
+  const [a, b] = [parts(latest), parts(running)];
+  const at = [0, 1, 2].find((i) => (a[i] ?? 0) !== (b[i] ?? 0));
+  return at !== undefined && (a[at] ?? 0) > (b[at] ?? 0);
+}
+
+function versionStatus(running?: string, latest?: string | null) {
+  const outdated = running && latest && newer(latest, running);
+  const note = !running || !latest ? "Couldn't check for a newer version." : outdated ? `Version ${latest} is out. You're running an older one.` : "Up to date.";
+  return `<div class="stack"><p class="release num">${esc(running ?? "Unknown")}</p><p class="lede${outdated ? " red" : ""}">${esc(note)}</p>
+${outdated ? '<div class="wrap"><a class="mini" href="https://github.com/arcadelabs/jarshelf/blob/main/docs/updating.md" rel="noreferrer">How to update</a></div>' : ""}</div>`;
 }
 
 function restricted(viewer: Viewer) {
