@@ -300,6 +300,16 @@ document.addEventListener("click", async (event) => {
   }
 });
 
+function readout(event: Event) {
+  const jar = (event.target as HTMLElement).closest<HTMLElement>("[data-jar]");
+  const [name, detail] = jar ? view.querySelectorAll("[data-readout] > *") : [];
+  if (!name) return;
+  name.textContent = jar!.dataset.jar!;
+  detail.textContent = jar!.dataset.detail!;
+}
+view.addEventListener("pointerover", readout);
+view.addEventListener("focusin", readout);
+
 document.addEventListener("submit", (event) => {
   if (!(event.target instanceof HTMLFormElement) || !event.target.dataset.form) return;
   event.preventDefault();

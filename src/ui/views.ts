@@ -1,6 +1,7 @@
 import { escapeMarkup as esc } from "../text";
 import { api, assetPath, hash, query } from "./client";
 import { breakable, button, copy, date, empty, field, fit, form, number, panel, size, title } from "./components";
+import { barcode, contents, crates, deploys, rack, type Upload } from "./shelf";
 
 export type Viewer = { name: string | null; admin: boolean };
 export type Repo = {
@@ -18,35 +19,55 @@ export const artifactHref = (repo: string, path: string) => hash("artifact", rep
 
 function tiles(repos: Repo[]) {
   return repos.length ? `<div class="tiles">${repos.map((repo) => `
-<a class="tile shell rv" href="${hash("browse", repo.name)}">
-<div class="core"><span class="tile-name${fit(repo.name)}">${breakable(repo.name)}</span><span class="pill">${esc(repo.kind)}</span>
-<div class="row2"><span>${repo.public ? "Public" : "Private"}</span><span>${esc(size(repo.bytes))}</span></div></div></a>`).join("")}</div>` :
+<a class="tile rv" href="${hash("browse", repo.name)}"><span class="band ${esc(repo.kind)}"><span>${esc(repo.kind)}</span><span>${repo.public ? "Public" : "Private"}</span></span>
+<span class="tile-name${fit(repo.name)}">${breakable(repo.name)}</span>
+<span class="tile-foot">${barcode(repo.name)}<span class="num">${repo.kind === "group" ? `${number(repo.members.length)} ${repo.members.length === 1 ? "repo" : "repos"}` : esc(size(repo.bytes))}</span></span></a>`).join("")}</div>` :
     empty("No repositories to show.");
+}
+
+function publishGuide(repos: Repo[]) {
+  const hosted = repos.filter((item) => item.kind === "hosted");
+  const releases = hosted.filter((item) => item.policy !== "snapshots");
+  const repo = releases.find((item) => item.public) ?? releases[0] ?? hosted[0];
+  if (!repo) return empty("No deploys yet.");
+  const snippet = `publishing {
+  repositories {
+    maven {
+      url = uri("${location.origin}/${repo.name}")
+      credentials {
+        username = System.getenv("JARSHELF_USER")
+        password = System.getenv("JARSHELF_SECRET")
+      }
+    }
+  }
+}`;
+  return `<div class="stack"><p class="lede">No deploys yet. Add the maven-publish plugin and this to build.gradle.kts, then run <code>./gradlew publish</code>.</p>
+<pre class="raw">${esc(snippet)}</pre><div class="wrap">${copy(snippet, "Copy snippet")}</div>
+<p class="hint">A token looks like name:secret. The name is the user and the rest is the secret.</p></div>`;
 }
 
 export async function overviewView() {
   const data = await api<{
     artifacts: number; used: number; cap: number; storageTotal: boolean; repos: Repo[];
-    requestBudget: { used: number; cap: number } | null;
-    recent: { repo: string; artifact_path: string; version: string; uploader: string | null; uploaded_at: number }[];
+    requestBudget: { used: number; cap: number } | null; recent: Upload[];
   }>("overview");
-  const percent = data.cap > 0 ? Math.min(100, Math.floor(data.used / data.cap * 100)) : 0;
-  const status = `<div class="stats">
-<div class="st"><div class="lab">Repositories</div><div class="v num" data-count="${data.repos.length}">${number(data.repos.length)}</div></div>
-<div class="st"><div class="lab">${data.storageTotal ? "Storage used" : "Public storage"}</div><div class="v num">${esc(size(data.used))}</div>
-<progress value="${percent}" max="100" aria-label="Storage used"></progress><div class="k">of ${esc(size(data.cap))}</div></div></div>`;
+  const items = deploys(data.recent);
+  const stat = (label: string, value: number) =>
+    `<div class="st"><div class="lab">${label}</div><div class="v big${value > 999 ? " long" : ""} num" data-count="${value}">${number(value)}</div></div>`;
+  const storage = data.storageTotal ? "Storage used" : "Public storage";
   const budget = data.requestBudget;
   const requests = budget ? panel("Request budget today", `<div class="st">
 <div class="v num">${number(budget.used)} of ${number(budget.cap)}</div>
 <progress value="${budget.used}" max="${budget.cap}" aria-label="Demo requests today"></progress>
 <div class="k">Demo requests used. Resets at midnight UTC.</div></div>`, "c5") : "";
-  const recent = data.recent.length ? `<div class="log">${data.recent.map((entry) => `
-<div class="l wide"><span class="t">${esc(new Date(entry.uploaded_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span>
-<span class="k">${esc(entry.repo)}</span><span class="s"><a class="linkid" href="${artifactHref(entry.repo, entry.artifact_path)}">${esc(entry.artifact_path.split("/").at(-1)!)}</a> ${esc(entry.version)} ${entry.uploader ? `· ${esc(entry.uploader)}` : ""}</span></div>`).join("")}</div>` :
-      empty("No deploys yet.");
-  return `<div class="hero rv"><div>${title("Overview")}<div class="huge num" data-count="${data.artifacts}">${number(data.artifacts)}</div>
-<div class="lab card-title">${data.artifacts === 1 ? "Indexed artifact" : "Indexed artifacts"}</div></div>${status}</div>
-<div class="bento">${panel("Repositories", tiles(data.repos), "c7")}${panel("Recent deploys", recent, "c5")}${requests}</div>`;
+  const recent = items.length ? `<ul class="ships">${items.slice(0, 6).map((item) => `
+<li><a href="${artifactHref(item.repo, item.path)}?v=${encodeURIComponent(item.version)}"><span class="linkid">${breakable(item.name)}</span> ${esc(item.version)}</a>
+<span class="k">${[item.repo, item.uploader ?? "", contents(item), date(item.at)].filter(Boolean).map((part) => `<span>${esc(part)}</span>`).join("")}</span></li>`).join("")}</ul>` :
+    publishGuide(data.repos);
+  return `<div class="hero rv"><div class="hero-side">${title("Overview")}<div class="stats">
+${stat(data.artifacts === 1 ? "Artifact" : "Artifacts", data.artifacts)}${stat(data.repos.length === 1 ? "Repository" : "Repositories", data.repos.length)}
+<div class="st all"><div class="lab">${storage}</div><div class="v num">${esc(size(data.used))}</div>${crates(data.used, data.cap, storage)}</div></div></div>${rack(items)}</div>
+<div class="bento">${panel("Repositories", tiles(data.repos), "c7")}${panel(items.length ? "Recent deploys" : "Publish something", recent, "c5")}${requests}</div>`;
 }
 
 export async function browseView(repo: string | undefined, path: string) {
