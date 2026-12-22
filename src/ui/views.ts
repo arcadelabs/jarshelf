@@ -1,6 +1,6 @@
 import { escapeMarkup as esc } from "../text";
 import { api, assetPath, hash, query } from "./client";
-import { button, copy, date, empty, field, form, number, panel, size, title } from "./components";
+import { breakable, button, copy, date, empty, field, fit, form, number, panel, size, title } from "./components";
 
 export type Viewer = { name: string | null; admin: boolean };
 export type Repo = {
@@ -19,7 +19,7 @@ export const artifactHref = (repo: string, path: string) => hash("artifact", rep
 function tiles(repos: Repo[]) {
   return repos.length ? `<div class="tiles">${repos.map((repo) => `
 <a class="tile shell rv" href="${hash("browse", repo.name)}">
-<div class="core"><span class="tile-name">${esc(repo.name)}</span><span class="pill">${esc(repo.kind)}</span>
+<div class="core"><span class="tile-name${fit(repo.name)}">${breakable(repo.name)}</span><span class="pill">${esc(repo.kind)}</span>
 <div class="row2"><span>${repo.public ? "Public" : "Private"}</span><span>${esc(size(repo.bytes))}</span></div></div></a>`).join("")}</div>` :
     empty("No repositories to show.");
 }
@@ -53,7 +53,7 @@ export async function browseView(repo: string | undefined, path: string) {
   const { repos } = await api<{ repos: Repo[] }>("repositories");
   if (!repo) return title("Browse") + tiles(repos);
   const selected = repos.find((item) => item.name === repo);
-  const breadcrumb = `<nav class="crumb breadcrumbs" aria-label="Repository path"><a href="#/browse">Browse</a><span>/</span>
+  const breadcrumb = `<nav class="crumb" aria-label="Repository path"><a href="#/browse">Browse</a><span>/</span>
 <a href="${hash("browse", repo)}">${esc(repo)}</a>${path.split("/").filter(Boolean).map((part, index, all) =>
     `<span>/</span><a href="${hash("browse", repo, all.slice(0, index + 1).join("/"))}">${esc(part)}</a>`).join("")}</nav>`;
   if (selected?.kind === "group") {
@@ -111,15 +111,15 @@ export async function artifactView(repo: string, path: string, chosen: string | 
     display("sbt", `libraryDependencies += "${groupId}" % "${artifact}" % "${selected}"`),
   ].join("");
   const badge = location.origin + "/api/badge/latest/" + assetPath(repo + "/" + path);
-  const versions = `<table class="tbl"><thead><tr><th scope="col">Version</th><th scope="col">Downloads</th><th scope="col" class="r">Actions</th></tr></thead>
+  const versions = `<table class="tbl ver-tbl"><thead><tr><th scope="col">Version</th><th scope="col">Downloads</th><th scope="col" class="r">Actions</th></tr></thead>
 <tbody>${data.versions.map((row) => `<tr><td><a class="click-name linkid" href="${artifactHref(repo, path)}?v=${encodeURIComponent(row.version)}"${row.version === selected ? ' aria-current="true"' : ""}>${esc(row.version)}</a></td>
 <td>${number(data.stats.totals[row.version] ?? 0)}</td><td class="r"><a class="mini" href="${hash("browse", repo, path + "/" + row.version)}">Files</a>
 ${data.canManage ? `<button class="mini danger" data-action="delete-version" data-repo="${esc(repo)}" data-path="${esc(path)}" data-version="${esc(row.version)}">Delete<span class="sr"> ${esc(row.version)}</span></button>` : ""}</td></tr>`).join("")}</tbody></table>`;
   return `<nav class="crumb" aria-label="Repository path"><a href="#/browse">Browse</a><span>/</span><a href="${hash("browse", repo)}">${esc(repo)}</a></nav>
 ${title(artifact)}<p class="lede">${esc(groupId)}</p>
 <div class="bento">${panel("Versions", versions, "c7", data.admin ? `<button class="mini" data-action="rebuild" data-repo="${esc(repo)}" data-path="${esc(path)}">Rebuild metadata</button>` : "")}
-${panel("Downloads · 30 days", sparkline(data.stats.daily), "c7")}
-${panel("Use " + selected, `<div class="stack">${snippets}${data.public ? `<div class="wrap"><img class="badge" src="${esc(badge)}" alt="Latest public version" width="102" height="20">${copy(`![Latest version](${badge})`, "Copy badge")}</div>` : ""}</div>`, "c5")}</div>`;
+${panel("Use " + selected, `<div class="stack">${snippets}${data.public ? `<div class="wrap"><img class="badge" src="${esc(badge)}" alt="Latest public version" height="20">${copy(`![Latest version](${badge})`, "Copy badge")}</div>` : ""}</div>`, "c5 r2")}
+${panel("Downloads · 30 days", sparkline(data.stats.daily), "c7")}</div>`;
 }
 
 function sparkline(daily: number[]) {
@@ -132,22 +132,23 @@ function sparkline(daily: number[]) {
 
 export async function repositoriesView(viewer: Viewer) {
   const { repos } = await api<{ repos: Repo[] }>("repositories");
-  const items = repos.map((repo) => `<tr><td><a class="click-name linkid" href="${hash("browse", repo.name)}">${esc(repo.name)}</a></td>
-<td>${esc(repo.kind)}</td><td>${repo.public ? "Public" : "Private"}</td>
+  const items = repos.map((repo) => `<tr><td><a class="click-name linkid" href="${hash("browse", repo.name)}">${esc(repo.name)}</a><small class="sub">${esc(repo.kind)}, ${repo.public ? "public" : "private"}</small></td>
+<td class="hm">${esc(repo.kind)}</td><td class="hm">${repo.public ? "Public" : "Private"}</td>
 <td class="r">${viewer.admin ? `<button class="mini" data-action="edit-repo" data-repo="${esc(repo.name)}">Edit<span class="sr"> ${esc(repo.name)}</span></button>` : ""}</td></tr>`);
   return title("Repositories") + `<div class="bento">${panel("Repositories",
-    items.length ? `<table class="tbl"><thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Visibility</th><th scope="col" class="r">Actions</th></tr></thead><tbody>${items.join("")}</tbody></table>` :
+    items.length ? `<table class="tbl dev-tbl"><thead><tr><th scope="col">Name</th><th class="hm" scope="col">Type</th><th class="hm" scope="col">Visibility</th><th scope="col" class="r">Actions</th></tr></thead><tbody>${items.join("")}</tbody></table>` :
       empty("No repositories to show."), "c12", viewer.admin ? '<button class="mini" data-action="edit-repo">New repository</button>' : "")}</div>`;
 }
 
 export async function tokensView(viewer: Viewer) {
   if (!viewer.admin) return title("Tokens") + restricted(viewer);
   const { tokens } = await api<{ tokens: TokenRow[] }>("tokens");
-  const rows = tokens.map((token) => `<tr><td>${esc(token.name)}</td><td>${token.revoked_at ? "Revoked" : token.admin ? "Admin" : esc(number(token.grants.length) + " grants")}</td>
+  const access = (token: TokenRow) => token.revoked_at ? "Revoked" : token.admin ? "Admin" : `${number(token.grants.length)} ${token.grants.length === 1 ? "grant" : "grants"}`;
+  const rows = tokens.map((token) => `<tr><td>${esc(token.name)}<small class="sub">${access(token)}</small></td><td class="hm">${access(token)}</td>
 <td class="hm">${token.last_used_at ? esc(date(token.last_used_at)) : "Never"}</td>
 <td class="r">${token.revoked_at ? "" : `<button class="mini" data-action="edit-token" data-token="${esc(token.name)}">Edit<span class="sr"> ${esc(token.name)}</span></button>
 ${token.name === viewer.name ? "" : `<button class="mini danger" data-action="revoke-token" data-token="${esc(token.name)}">Revoke<span class="sr"> ${esc(token.name)}</span></button>`}`}</td></tr>`).join("");
-  return title("Tokens") + `<div class="bento">${panel("Access tokens", `<table class="tbl dev-tbl"><thead><tr><th scope="col">Name</th><th scope="col">Access</th><th class="hm" scope="col">Last used</th><th scope="col" class="r">Actions</th></tr></thead><tbody>${rows}</tbody></table>`,
+  return title("Tokens") + `<div class="bento">${panel("Access tokens", `<table class="tbl dev-tbl"><thead><tr><th scope="col">Name</th><th class="hm" scope="col">Access</th><th class="hm" scope="col">Last used</th><th scope="col" class="r">Actions</th></tr></thead><tbody>${rows}</tbody></table>`,
     "c12", '<button class="mini" data-action="edit-token">New token</button>')}</div>`;
 }
 

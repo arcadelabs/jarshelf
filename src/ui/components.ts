@@ -11,8 +11,16 @@ export function size(bytes: number) {
   return number(bytes) + " B";
 }
 
+// Steps the type down so the longest unbreakable part of a name fits its box.
+export function fit(name: string) {
+  const longest = Math.max(...name.split(/[-._ ]/).map((part) => part.length));
+  return longest > 16 ? " fit-s" : longest > 11 ? " fit-m" : "";
+}
+
+export const breakable = (name: string) => esc(name).replace(/[._](?!\d)/g, "$&<wbr>");
+
 export function title(name: string) {
-  return `<h1 class="ptitle">${esc(name)}</h1>`;
+  return `<h1 class="ptitle${fit(name)}">${breakable(name)}</h1>`;
 }
 
 export function empty(message: string) {
